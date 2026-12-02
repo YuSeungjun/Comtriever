@@ -31,6 +31,8 @@ npm run dist
 
 Apple Silicon과 Intel Mac 공용 `dist/comtrierver.dmg`를 생성합니다. 기본 배포 명령은 ad-hoc 서명을 사용하며 Apple Developer ID 서명·공증을 하지 않습니다.
 
+개인 Mac에서 쓰는 `sunny.pack`을 설치파일에 함께 넣으려면 `COMTRIEVER_SUNNY_PACK=/path/to/sunny.pack npm run dist:personal`을 실행합니다. 결과물은 `dist/personal/`에 생깁니다. 이 DMG는 첫 실행 때 앱에 들어 있는 사진을 읽으므로 별도로 외형을 불러올 필요가 없습니다.
+
 정식 서명 배포는 Developer ID Application 인증서와 공증 환경을 준비한 뒤 실행합니다.
 
 ```bash
