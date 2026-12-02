@@ -122,7 +122,7 @@ body {
   font: italic 750 clamp(14px, calc(var(--pet-size) * .045), 22px)/1 -apple-system, sans-serif;
   text-shadow: 0 1px 3px #4e463d, 0 0 2px #605647;
 }
-.stage:has(.pet.sleeping .sprite[data-skin=sunny][data-motion=sleep]) .sleep-effect { display: block; }
+.stage:has(.pet.sleeping .sprite[data-skin=ribbontriever][data-motion=sleep]) .sleep-effect { display: block; }
 .sleep-effect span { position: absolute; bottom: 0; left: 0; animation: sunnySleep 3s ease-out infinite both; }
 .sleep-effect span:nth-child(2) { animation-delay: -1s; }
 .sleep-effect span:nth-child(3) { animation-delay: -2s; }
@@ -411,42 +411,42 @@ body {
     opacity: 1;
   }
 }
-.sprite[data-skin=sunny] { image-rendering: auto; position: relative; }
-.sprite[data-skin=sunny] > :nth-child(2) { position: absolute; inset: 0; transform: translateX(var(--blend-nudge)); opacity: var(--blend-opacity); }
-.pet:has(.sprite[data-skin=sunny]) { animation: none; }
+.sprite[data-skin=ribbontriever] { image-rendering: auto; position: relative; }
+.sprite[data-skin=ribbontriever] > :nth-child(2) { position: absolute; inset: 0; transform: translateX(var(--blend-nudge)); opacity: var(--blend-opacity); }
+.pet:has(.sprite[data-skin=ribbontriever]) { animation: none; }
 .sprite-motion { position: relative; }
 #muzzlePoint { position: absolute; width: 0; height: 0; pointer-events: none; }
 .sprite > img, .sprite > canvas { display: block; width: 100%; height: 100%; image-rendering: inherit; pointer-events: none; }
 .sprite.holding-paper { position: relative; }
 .sprite.holding-paper::after { content: ''; position: absolute; left: var(--paper-x); top: var(--paper-y); width: 12%; height: 14%; background: repeating-linear-gradient(#fffdf5 0 28%, #cad4d0 29% 32%); border: 1px solid #8e958c; border-radius: 2px; transform: rotate(-13deg); transform-origin: top left; }
 
-.stage:has(.sprite[data-skin=sunny]) {
+.stage:has(.sprite[data-skin=ribbontriever]) {
   --file-menu-width: min(260px, calc(100vw - var(--view-left, 4px) - var(--view-right, 4px) - 8px));
 }
-.stage.file-dragging:has(.sprite[data-skin=sunny]) .pet::before { content: none; }
-.stage.file-dragging:has(.sprite[data-skin=sunny])::before {
+.stage.file-dragging:has(.sprite[data-skin=ribbontriever]) .pet::before { content: none; }
+.stage.file-dragging:has(.sprite[data-skin=ribbontriever])::before {
   content: ''; position: absolute; pointer-events: none; box-sizing: border-box;
   left: var(--drop-left); top: var(--drop-top); width: var(--drop-width); height: var(--drop-height);
   border: 2px dashed #286f6e99; border-radius: 16px; background: #fffaf03b;
 }
-.stage:has(.sprite[data-skin=sunny]) .bubble {
+.stage:has(.sprite[data-skin=ribbontriever]) .bubble {
   left: var(--speech-x); top: var(--speech-y); right: auto; margin: 0;
   max-width: var(--speech-width, 202px); min-width: min(46px, var(--speech-width, 202px));
 }
-.stage:has(.sprite[data-skin=sunny]) .bubble::before { left: var(--tail-x); }
-.stage:has(.sprite[data-skin=sunny]) .bubble[data-side=right]::before { left: -7px; bottom: auto; top: 10px; transform: rotate(135deg); }
-.stage:has(.sprite[data-skin=sunny]) .bubble[data-side=left]::before { left: auto; right: -7px; bottom: auto; top: 10px; transform: rotate(-45deg); }
+.stage:has(.sprite[data-skin=ribbontriever]) .bubble::before { left: var(--tail-x); }
+.stage:has(.sprite[data-skin=ribbontriever]) .bubble[data-side=right]::before { left: -7px; bottom: auto; top: 10px; transform: rotate(135deg); }
+.stage:has(.sprite[data-skin=ribbontriever]) .bubble[data-side=left]::before { left: auto; right: -7px; bottom: auto; top: 10px; transform: rotate(-45deg); }
 .detached-fullness .fullness-gauge {
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
   transition-property: opacity;
 }
-.stage:has(.sprite[data-skin=sunny]) .file-menu { left: clamp(calc(var(--view-left, 4px) + 4px), calc(var(--drop-left) + var(--drop-width) / 2 - var(--file-menu-width) / 2), calc(100vw - var(--view-right, 4px) - var(--file-menu-width) - 4px)); top: max(var(--view-top), calc(var(--drop-top) - 68px)); }
-.stage:has(.sprite[data-skin=sunny]) .reminder-card { left: calc(var(--view-left, 4px) + 4px); right: calc(var(--view-right, 4px) + 4px); top: var(--view-top, 4px); }
+.stage:has(.sprite[data-skin=ribbontriever]) .file-menu { left: clamp(calc(var(--view-left, 4px) + 4px), calc(var(--drop-left) + var(--drop-width) / 2 - var(--file-menu-width) / 2), calc(100vw - var(--view-right, 4px) - var(--file-menu-width) - 4px)); top: max(var(--view-top), calc(var(--drop-top) - 68px)); }
+.stage:has(.sprite[data-skin=ribbontriever]) .reminder-card { left: calc(var(--view-left, 4px) + 4px); right: calc(var(--view-right, 4px) + 4px); top: var(--view-top, 4px); }
 
 /* Center the row under Sunny's paws, shifting only enough to clear a display edge. */
-.stage:has(.sprite[data-skin=sunny]) .pet-tools {
+.stage:has(.sprite[data-skin=ribbontriever]) .pet-tools {
   width: max-content;
   left: 50%;
   right: auto;

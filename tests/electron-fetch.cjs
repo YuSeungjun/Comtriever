@@ -73,15 +73,15 @@ app.whenReady().then(async () => {
     const origin = pet.getBounds();
     await run('window.playEvents=[]; window.comtriever.onPlay(p => window.playEvents.push(p)); void 0');
     const state = () => controller.host.state();
-    const sunny = process.env.COMTRIEVER_TEST_SKIN === 'sunny';
-    assert.equal(controller.host.appearance(), sunny ? 'sunny' : 'pixel');
+    const sunny = process.env.COMTRIEVER_TEST_SKIN === 'ribbontriever';
+    assert.equal(controller.host.appearance(), sunny ? 'ribbontriever' : 'pixel');
     const buttonsLocked = async () => {
       await until(() => run('document.querySelector("#snackButton").disabled && document.querySelector("#ballButton").disabled && !document.querySelector("#stopPlayButton").disabled'), 'pet controls locked');
       await until(() => ui('document.querySelector("#giveSnackButton").disabled && document.querySelector("#playBallButton").disabled && !document.querySelector("#stopCompanionButton").disabled'), 'settings controls locked');
     };
     const waitForCatch = async (round) => {
       await until(() => controller.play?.stage === 'waiting' && controller.play.rounds === round, `catch ${round} waits in place`);
-      await until(() => run('playingWithToy && animator.currentName === (companionState.appearance === "sunny" ? "holdBall" : "idle")'), 'dog waits with ball');
+      await until(() => run('playingWithToy && animator.currentName === (companionState.appearance === "ribbontriever" ? "holdBall" : "idle")'), 'dog waits with ball');
       const caught = catches.at(-1);
       assert.equal(caught.session, controller.play);
       assert.equal(caught.round, round);

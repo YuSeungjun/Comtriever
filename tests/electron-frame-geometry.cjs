@@ -39,14 +39,17 @@ app.whenReady().then(async () => {
     verifyMask(mask, nativeImage.createFromPath(path.resolve(__dirname, '../src', source)), source);
   }
   console.log('PASS exact alpha for', Object.keys(packagedIndex).length, 'packaged click masks');
-  const pack = loadSunny(path.join(directory, 'sunny.pack'));
-  if (!pack) { console.log('SKIP photographic contours (no local pack)'); return; }
+  const pack = loadSunny(path.join(directory, 'ribbontriever.pack'));
+  assert.ok(pack, 'bundled ribbontriever pack');
+  const poses = fs.readdirSync(pack.poseDirectory, { recursive: true }).filter(name => name.endsWith('.png')).sort();
+  assert.deepEqual(Object.keys(pack.poseGeometry).sort(), poses);
   for (const name of Object.keys(pack.poseGeometry ?? {})) {
     const image = nativeImage.createFromPath(path.join(pack.poseDirectory, name));
     const { mask, geometry } = await sunnyPoseInfo(pack, name);
     verifyMask(mask, image, name);
     assert.ok(geometry.left < geometry.right && geometry.top < geometry.bottom);
   }
+  console.log('PASS exact alpha for', poses.length, 'ribbon poses');
   let current;
   protocol.handle('contour-test', request => new URL(request.url).pathname === '/'
     ? new Response('<canvas width="420" height="420"></canvas>', { headers: { 'Content-Type': 'text/html' } })
@@ -114,7 +117,7 @@ app.whenReady().then(async () => {
     }
     console.log('PASS three distinct sit-down in-betweens replace the old cached repeats');
   }
-  const reopened = loadSunny(path.join(directory, 'sunny.pack'));
+  const reopened = loadSunny(path.join(directory, 'ribbontriever.pack'));
   const reference = await packedFrame(pack, 'walk', 0, undefined, true);
   const originalBytes = reopened.bytes;
   reopened.bytes = Buffer.alloc(0);
@@ -133,10 +136,10 @@ app.whenReady().then(async () => {
     const updated = Buffer.from(JSON.stringify(header));
     const length = Buffer.alloc(4);
     length.writeUInt32LE(updated.length);
-    const localPack = path.join(directory, 'sunny.pack');
+    const localPack = path.join(directory, 'ribbontriever.pack');
     fs.writeFileSync(localPack, Buffer.concat([length, updated, originalBytes.subarray(reopened.base)]));
     if (reopened.poseDirectory) fs.symlinkSync(reopened.poseDirectory, path.join(directory, 'poses'), 'dir');
-    const replacement = loadSunny(localPack, [], null);
+    const replacement = loadSunny(localPack, localPack);
     assert.notEqual(replacement.photoHost, reopened.photoHost);
     const first = await packedFrame(replacement, 'walk', 0, undefined, true);
     assert.deepEqual(first, await packedFrame(pack, 'walk', other, undefined, true), 'replacement pack supplies the new photo at the same index');

@@ -39,7 +39,7 @@ class PetLayout {
       }
       this.nextReport = performance.now() + 100;
     }
-    if (sprite.dataset.skin !== 'sunny') { this.pose = null; return; }
+    if (sprite.dataset.skin !== 'ribbontriever') { this.pose = null; return; }
     const css = (name, value) => {
       const formatted = Math.round(value) + 'px';
       if (stage.style.getPropertyValue(name) !== formatted) stage.style.setProperty(name, formatted);

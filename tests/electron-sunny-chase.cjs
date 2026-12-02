@@ -10,7 +10,7 @@ const { DEVELOPMENT_PACK } = require('../src/sunny-pack');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'comtriever-sunny-chase-'));
 app.setPath('userData', directory);
 fs.writeFileSync(path.join(directory, 'state.json'), JSON.stringify({
-  profileVersion: 1, adopted: true, appearance: 'sunny', petName: '써니',
+  profileVersion: 1, adopted: true, appearance: 'ribbontriever', petName: '써니',
   wanderEnabled: false, windowWalking: false, launchAtLogin: false,
   progress: { fullness: 35, fedAt: Date.now() },
 }));
@@ -39,7 +39,7 @@ app.whenReady().then(async () => {
   const run = code => pet.webContents.executeJavaScript(code);
   for (const win of BrowserWindow.getAllWindows()) if (win !== pet) win.hide();
   await until(() => run('typeof animator !== "undefined" && animator?.image?.complete'), 'ready');
-  assert.equal(await run('animator.manifest.skin'), 'sunny');
+  assert.equal(await run('animator.manifest.skin'), 'ribbontriever');
   screen.getCursorScreenPoint = () => ({ x: -10000, y: -10000 });
   pet.webContents.setBackgroundThrottling(false);
   const area = screen.getPrimaryDisplay().workArea;
@@ -50,7 +50,7 @@ app.whenReady().then(async () => {
   pet.setPosition(area.x + 50, floor);
   // A third of the photographed walk frames repeat the previous image under
   // another URL. Count distinct artwork, including a visible join overlay.
-  const pack = fs.readFileSync(fs.existsSync(DEVELOPMENT_PACK) ? DEVELOPMENT_PACK : path.join(directory, 'retrievers', 'sunny.pack'));
+  const pack = fs.readFileSync(DEVELOPMENT_PACK);
   const headerEnd = 4 + pack.readUInt32LE(0);
   const header = JSON.parse(pack.toString('utf8', 4, headerEnd));
   const images = header.clips.walk.frames.map(([offset, length]) =>

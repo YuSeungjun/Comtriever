@@ -94,7 +94,7 @@ app.whenReady().then(async () => {
         if (!valid.length) return null;
         // Sunny needs room for the full recorded rise, strides and sit on one side.
         const span = valid[0];
-        return Math.round(span.left + (span.right - span.left) * (state.appearance === 'sunny' ? .12 : .5));
+        return Math.round(span.left + (span.right - span.left) * (state.appearance === 'ribbontriever' ? .12 : .5));
       };
       let x = landingX();
       for (const fixtureX of [area.x + 10, area.x + area.width - fixtureBounds.width - 115]) {

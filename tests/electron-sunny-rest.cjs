@@ -8,7 +8,7 @@ const path = require('node:path');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'comtriever-sunny-rest-'));
 app.setPath('userData', directory);
 fs.writeFileSync(path.join(directory, 'state.json'), JSON.stringify({
-  profileVersion: 1, adopted: true, appearance: 'sunny', petName: '써니',
+  profileVersion: 1, adopted: true, appearance: 'ribbontriever', petName: '써니',
   wanderEnabled: false, windowWalking: false, launchAtLogin: false,
 }));
 process.env.COMTRIEVER_TEST_MODE = '1';
@@ -35,7 +35,7 @@ app.whenReady().then(async () => {
   screen.getCursorScreenPoint = () => ({ x: -10000, y: -10000 });
   pet.webContents.setBackgroundThrottling(false);
   await until(() => run('typeof animator !== "undefined" && animator?.image?.complete'), 'present first frame');
-  assert.equal(await run('animator.manifest.skin'), 'sunny');
+  assert.equal(await run('animator.manifest.skin'), 'ribbontriever');
   await pet.webContents.insertCSS('.stage { pointer-events: none; } .stage > :not(#pet) { visibility: hidden !important; }');
   await run('clearIdleTimers(); playIdle()');
   const screenHeight = screen.getPrimaryDisplay().bounds.height;

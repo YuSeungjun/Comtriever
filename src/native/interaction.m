@@ -85,6 +85,7 @@ int monitorInteraction(void) {
   NSPasteboard *drag = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
   NSInteger lastChange = drag.changeCount;
   BOOL draggingFile = NO, newDrag = NO;
+  pid_t typingPID = 0;
   char command[32];
   while (fgets(command, sizeof(command), stdin)) @autoreleasepool {
     BOOL down = CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, kCGMouseButtonLeft);
@@ -97,12 +98,24 @@ int monitorInteraction(void) {
     lastChange = change;
     BOOL trusted = AXIsProcessTrusted();
     NSMutableDictionary *sample = [@{@"trusted": @(trusted), @"fileDrag": @(draggingFile)} mutableCopy];
-    if (trusted && strcmp(command, "typing\n") == 0
-        && CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGEventKeyDown) < 0.45) {
-      CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.001, false);
-      pid_t pid = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
-      sample[@"target"] = focusedTextBounds(pid);
-    }
+    if (trusted && strcmp(command, "typing\n") == 0) {
+      double keyAge = CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGEventKeyDown);
+      // While a dodge can still be pending, discard it on a click or app switch.
+      // Only a recent keypress needs an accessibility lookup.
+      if (keyAge < 0.45 || (typingPID && keyAge < 3.5)) {
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.001, false);
+        pid_t pid = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+        double clickAge = CGEventSourceSecondsSinceLastEventType(kCGEventSourceStateCombinedSessionState, kCGEventLeftMouseDown);
+        if (clickAge < keyAge || (typingPID && typingPID != pid && keyAge >= 0.45)) {
+          sample[@"target"] = NSNull.null;
+          typingPID = 0;
+        } else if (keyAge < 0.45) {
+          NSDictionary *target = focusedTextBounds(pid);
+          sample[@"target"] = target ?: NSNull.null;
+          typingPID = target ? pid : 0;
+        }
+      } else typingPID = 0;
+    } else typingPID = 0;
     NSData *data = [NSJSONSerialization dataWithJSONObject:sample options:0 error:nil];
     fwrite(data.bytes, 1, data.length, stdout);
     putchar('\n'); fflush(stdout);

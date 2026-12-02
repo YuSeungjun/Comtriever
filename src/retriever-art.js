@@ -30,11 +30,11 @@ function pixelManifest() {
 }
 
 function sunnyManifest(pack) {
-  const original = (name) => pack.clips[name].frames.map((_, i) => 'retriever-art://sunny/' + name + '/' + i);
+  const original = (name) => pack.clips[name].frames.map((_, i) => 'retriever-art://ribbontriever/' + name + '/' + i);
   const sit = original('sit'), walk = original('walk'), lie = original('lieDown'), greet = original('greet');
   const poses = (action, count = 4) => {
-    const frames = poseFrames('sunny', action, count);
-    return pack.poseDirectory ? frames.map(src => 'retriever-art://' + pack.photoHost + src.slice(1)) : frames;
+    const frames = poseFrames('ribbontriever', action, count);
+    return frames.map(src => 'retriever-art://' + pack.photoHost + src.slice(1));
   };
   const entry = name => poses(name + '-entry', 3);
   const staged = name => poses(name).flatMap((frame, i) =>
@@ -125,7 +125,7 @@ function sunnyManifest(pack) {
   for (const [index] of pack.gait?.exits ?? []) {
     if (walk[index]) routes.push({ frames: [walk[index], sitDown[0]], forward: true });
   }
-  return { skin: 'sunny', photoHost: pack.photoHost, defaultAnimation: 'idle', routes, liftFrames: held, restSource: seated, standingSource: standing,
+  return { skin: 'ribbontriever', photoHost: pack.photoHost, defaultAnimation: 'idle', routes, liftFrames: held, restSource: seated, standingSource: standing,
     settleJoins: Object.fromEntries(pack.gait?.settleJoins ?? []),
     registeredEntries: nodReturn !== nod, muzzle, sidePlants, sideEntries: { [jaw[0]]: entry('fetch'), [sniff[0]]: entry('sniff') }, animations: {
     idle: { ...clip(sit, 1, true), rest: 'seated', entryFrame: rest }, walk: clip(walk, 24, true), goHome: clip(walk, 24, true),

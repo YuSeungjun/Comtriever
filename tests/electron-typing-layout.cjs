@@ -48,7 +48,7 @@ app.whenReady().then(async () => {
     return { x: b.x + b.width / 2, y: b.y + b.height / 2, width: 1, height: 17 };
   };
   const visible = await ui('window.comtriever.getState()');
-  const skins = visible.sunnyAvailable ? ['pixel', 'sunny'] : ['pixel'];
+  const skins = visible.sunnyAvailable ? ['pixel', 'ribbontriever'] : ['pixel'];
   for (const skin of skins) {
     await ui('window.comtriever.saveProfile({name:"테스트", appearance:' + JSON.stringify(skin) + '})');
     await until(() => run('sprite.dataset.skin === ' + JSON.stringify(skin) + ' && !!layout.body && !busy'), 'loaded ' + skin);
@@ -59,7 +59,7 @@ app.whenReady().then(async () => {
       pet.setPosition(area.x + Math.round((area.width - b.width) / 2), area.y + area.height - b.height);
       await run('playIdle(); clearIdleTimers(); setDirection("right")');
       await delay(240);
-      if (skin === 'sunny') {
+      if (skin === 'ribbontriever') {
         const poseMetrics = await run(`(async () => {
           animator.stop();
           const rows = [];
@@ -108,7 +108,17 @@ app.whenReady().then(async () => {
       sample({ ...target, x: area.x - 1000 });
       await delay(160);
       assert.equal(pet.getBounds().x, start, 'distant caret');
-      sample(target);
+      if (size === 'medium') {
+        // A single keystroke during a short reaction must survive until the dog is free.
+        await run('window.comtriever.setActivity("busy")');
+        await delay(60);
+        sample(target);
+        await delay(200);
+        assert.equal(pet.getBounds().x, start, 'short reaction finishes before dodging');
+        await run('window.comtriever.setActivity("idle")');
+        await delay(60);
+        monitor.sample({ trusted: true, fileDrag: false });
+      } else sample(target);
       await until(() => Math.abs(pet.getBounds().x - start) > 4, skin + '/' + size + ' dodge with wander disabled');
       await until(() => run('!busy && animator.currentName === "idle"'), 'settled after dodge');
       assert.equal(input.overlapsTyping(await body(), target), false, 'arrival clears caret');
@@ -117,7 +127,7 @@ app.whenReady().then(async () => {
       await delay(350);
       assert.equal(pet.getBounds().x, arrived, 'stays at new position');
     }
-    if (skin === 'sunny') {
+    if (skin === 'ribbontriever') {
       const origin = pet.getBounds();
       await run(`(async () => {
         animator.stop();

@@ -1,7 +1,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
-const { MOTION_CLIPS, COMPACT_PACK } = require('../src/sunny-pack');
+const { MOTION_CLIPS } = require('../src/sunny-pack');
+
+const COMPACT_PACK = path.join(__dirname, '../local-assets/sunny-motion.pack');
 
 // Frame indices carry timing, foot placement and sit-down transitions. Share
 // identical JPEG payloads but preserve every index in every motion.
