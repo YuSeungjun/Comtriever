@@ -1,8 +1,15 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('comtriever', {
+  reportBody: body => ipcRenderer.send('pet:body', body),
+  onFileDrag: cb => ipcRenderer.on('pet:fileDrag', (_event, active) => cb(active)),
+  openTypingPermission: () => ipcRenderer.send('settings:typingPermission'),
+  reportSunnySeat: index => ipcRenderer.send('pet:sunnySeat', index),
   getState: () => ipcRenderer.invoke('state:get'),
-  getRetrieverManifest: () => ipcRenderer.invoke('assets:getRetrieverManifest'),
+  getRetrieverManifest: (skin) => ipcRenderer.invoke('assets:getRetrieverManifest', skin),
+  getFrameInfo: (source, walking = false) => ipcRenderer.invoke('assets:getFrameInfo', source, walking),
+  saveProfile: (profile) => ipcRenderer.invoke('profile:save', profile),
+  importSunny: () => ipcRenderer.invoke('profile:importSunny'),
   sendHome: () => ipcRenderer.send('pet:sendHome'),
   callBack: () => ipcRenderer.send('pet:callBack'),
   setDisplayMode: (mode) => ipcRenderer.send('pet:setDisplayMode', mode),
@@ -22,6 +29,7 @@ contextBridge.exposeInMainWorld('comtriever', {
   onHitCursor: (callback) => ipcRenderer.on('pet:hitCursor', (_event, point) => callback(point)),
   petStroke: (region) => ipcRenderer.send('companion:pet', region),
   startPlay: (kind) => ipcRenderer.invoke('companion:play', kind),
+  setBallMuzzle: (catchId, point) => ipcRenderer.send('companion:ballMuzzle', { catchId, point }),
   stopPlay: () => ipcRenderer.send('companion:stop'),
   setCompanionOption: (key, value) => ipcRenderer.send('companion:option', { key, value }),
   addReminder: (input) => ipcRenderer.invoke('reminders:add', input),
@@ -58,7 +66,7 @@ contextBridge.exposeInMainWorld('comtriever', {
     ipcRenderer.on('pet:wanderStarted', (_event, payload) => callback(payload));
   },
   onWanderEnded: (callback) => {
-    ipcRenderer.on('pet:wanderEnded', callback);
+    ipcRenderer.on('pet:wanderEnded', (_event, settle) => callback(settle));
   },
   onWorkAppReaction: (callback) => {
     ipcRenderer.on('pet:workAppReaction', (_event, payload) => callback(payload));

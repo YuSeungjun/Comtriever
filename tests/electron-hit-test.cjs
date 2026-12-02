@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'comtriever-hit-')));
+fs.writeFileSync(path.join(app.getPath('userData'), 'state.json'), JSON.stringify({ profileVersion: 1, adopted: true, petName: '픽셀', appearance: process.env.COMTRIEVER_TEST_SKIN || 'pixel', }));
 process.env.COMTRIEVER_TEST_MODE = '1';
 const ignored = new Map();
 const original = BrowserWindow.prototype.setIgnoreMouseEvents;
@@ -41,6 +42,8 @@ app.whenReady().then(async () => {
     pet.setPosition(area.x + 100, area.y + 100);
     await run('clearIdleTimers(); hideBubble(); pet.className="pet"; home.classList.remove("visible");');
 
+    // Compare the alpha of the dog itself, independently of its controls.
+    const spriteOnly = await pet.webContents.insertCSS('.stage > :not(#pet) {visibility:hidden !important}');
     let solid;
     let transparent;
     for (const [size, name, left, angle] of [
@@ -49,6 +52,7 @@ app.whenReady().then(async () => {
     ]) {
       await ui(`window.comtriever.setPetSize(${JSON.stringify(size)})`);
       await delay(150);
+      await run(`animator.decoding.get(animator.loadImage(animator.manifest.animations[${JSON.stringify(name)}].frames[0]))`);
       await run(`clearIdleTimers(); hideBubble(); pet.className='pet'; animator.play(${JSON.stringify(name)}); animator.stop(); setDirection(${JSON.stringify(left ? 'left' : 'right')}); document.querySelector('#spriteMotion').style.transform='rotate(${angle}deg) scaleY(1.03)';`);
       await delay(80);
       const points = await run(`(() => {
@@ -77,6 +81,7 @@ app.whenReady().then(async () => {
       }
       assert.ok(solidCount > 40 && clearCount > 200);
     }
+    await pet.webContents.removeInsertedCSS(spriteOnly);
     console.log('PASS rendered sprite alpha matches hit areas across sizes, mirroring, rotation and animation states');
 
     const move = (point) => {
@@ -123,12 +128,13 @@ app.whenReady().then(async () => {
     await delay(80);
     assert.equal(ignored.get(pet.id), true, 'other renderer cannot alter pet hit testing');
     await run('showFileMenu([{path:"/tmp/test",name:"test"}]);');
-    move({ x: 25, y: 25 });
+    move(await run('(() => {const r = openFileAction.getBoundingClientRect(); return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)};})()'));
     await until(() => ignored.get(pet.id) === false, 'file menu remains clickable');
     console.log('PASS file menu');
     await run('endFileInteraction();');
     await ui('window.comtriever.addReminder({title:"hit test",at:Date.now()+1100})');
     await until(() => run('!reminderCard.hidden'), 'reminder shown');
+    move({ x: 25, y: 25 });
     await until(() => ignored.get(pet.id) === false, 'reminder card receives clicks');
     move({ x: 3, y: 3 });
     await until(() => ignored.get(pet.id) === true, 'space around reminder still passes through');

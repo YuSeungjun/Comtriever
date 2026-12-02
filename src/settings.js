@@ -2,6 +2,9 @@ const welcomeCard = document.querySelector('.welcome-card');
 const welcomeGreeting = document.querySelector('#welcomeGreeting');
 const welcomeMessage = document.querySelector('#welcomeMessage');
 const welcomePet = document.querySelector('.welcome-pet');
+const modePets = document.querySelectorAll('.mode-scene img');
+const snackButton = document.querySelector('#giveSnackButton');
+const ballButton = document.querySelector('#playBallButton');
 const sendHomeButton = document.querySelector('#sendHomeButton');
 const callBackButton = document.querySelector('#callBackButton');
 const alwaysOnTopButton = document.querySelector('#alwaysOnTopButton');
@@ -18,15 +21,26 @@ const sizeButtons = {
 };
 
 function renderState(state) {
+  renderProfile(state);
   const resting = !state.petVisible;
   welcomeCard.dataset.resting = String(resting);
   welcomeGreeting.textContent = resting ? '나 잠시' : '오늘도';
   welcomeMessage.textContent = resting ? '쉬고 있어' : '네 곁에 있을게';
-  const portrait = `./assets/retriever/retriever-${resting ? 'sleep' : 'idle'}-1.png`;
+  const photo = state.appearance === 'sunny';
+  const sitting = photo ? 'retriever-art://sunny/sit/0' : './assets/retriever/retriever-idle-1.png';
+  const portrait = resting
+    ? (photo ? 'retriever-art://sunny/lieDown/' + state.sunnyRestFrame : './assets/retriever/retriever-sleep-1.png')
+    : sitting;
+  for (const img of modePets) {
+    img.dataset.skin = state.appearance;
+    if (img.getAttribute('src') !== sitting) img.src = sitting;
+  }
+  welcomePet.dataset.skin = state.appearance;
+  document.querySelector('.welcome-caption').textContent = state.petName ? (resting ? state.petName + '의 낮잠 시간' : '안녕! 내 이름은 ' + state.petName + '!') : '';
   if (welcomePet.getAttribute('src') !== portrait) welcomePet.src = portrait;
-  welcomePet.alt = resting ? '누워서 쉬고 있는 리트리버' : '빨간 리본을 맨 나의 리트리버';
-  sendHomeButton.disabled = !state.petVisible;
-  callBackButton.disabled = state.petVisible;
+  welcomePet.alt = state.petName + (resting ? '의 쉬는 모습' : '의 모습');
+  setActionReason(sendHomeButton, resting ? '집에서 쉬고 있어요.' : '');
+  setActionReason(callBackButton, resting ? '' : '이미 곁에 있어요.');
 
   const isAlwaysOnTop = state.displayMode === 'alwaysOnTop';
   alwaysOnTopButton.setAttribute('aria-pressed', String(isAlwaysOnTop));
@@ -79,6 +93,7 @@ window.comtriever.getState().then(renderState);
 setInterval(() => window.comtriever.getState().then(renderState), 60000);
 
 let latestState;
+let renderedReminderList;
 const reminderForm = document.querySelector('#reminderForm');
 const reminderAt = document.querySelector('#reminderAt');
 const reminderFeedback = document.querySelector('#reminderFeedback');
@@ -89,6 +104,11 @@ function selectTab(name) {
   window.scrollTo(0, 0);
 }
 for (const button of document.querySelectorAll('[data-tab]')) button.addEventListener('click', () => selectTab(button.dataset.tab));
+
+function setActionReason(button, reason) {
+  button.disabled = Boolean(reason);
+  button.querySelector('small').textContent = reason;
+}
 
 function renderCompanion(state) {
   latestState = state;
@@ -109,9 +129,17 @@ function renderCompanion(state) {
   document.querySelector('#doneCount').textContent = `일정 완료 ${bond.counts.reminder}`;
   document.querySelector('#fullnessProgress').value = bond.fullness;
   document.querySelector('#fullnessText').textContent = `${bond.fullness}%`;
-  document.querySelector('#giveSnackButton').disabled = !state.petVisible || bond.fullness > 85 || Boolean(state.activity);
-  document.querySelector('#playBallButton').disabled = !state.petVisible || Boolean(state.activity) || bond.fullness === 0;
+  const unavailable = !state.petVisible ? '집에서 쉬고 있어요. 먼저 불러 주세요.'
+    : state.activity ? '새로 놀려면 놀이 그만하기를 눌러 주세요.' : '';
+  setActionReason(snackButton, unavailable || (bond.fullness > 85 ? '아직 배가 불러요.' : ''));
+  setActionReason(ballButton, unavailable || (bond.fullness === 0 ? '배가 고파요. 간식을 먼저 주세요.' : ''));
   document.querySelector('#stopCompanionButton').disabled = !state.activity;
+  document.querySelector('#typingToggle').checked = state.typingAvoidance;
+  document.querySelector('#typingAccess').hidden = !state.typingAvoidance;
+  document.querySelector('#typingAccess span').textContent = state.typingPermission === true ? '손쉬운 사용 권한이 허용되어 있어요.'
+    : state.typingPermission === false ? '입력 위치를 확인하려면 손쉬운 사용 권한이 필요해요.'
+      : '강아지가 화면에 있으면 입력 위치를 확인해요.';
+  document.querySelector('#typingPermissionButton').hidden = state.typingPermission !== false;
   document.querySelector('#windowWalkToggle').checked = state.windowWalking;
   document.querySelector('#welcomeToggle').checked = state.welcomeBack;
   document.querySelector('#windowWalkStatus').textContent = !state.windowWalking ? ''
@@ -123,17 +151,21 @@ function renderCompanion(state) {
 }
 
 async function play(kind) {
-  document.querySelector('#giveSnackButton').disabled = true;
-  document.querySelector('#playBallButton').disabled = true;
+  snackButton.disabled = ballButton.disabled = true;
+  let message;
   try {
-    await window.comtriever.startPlay(kind);
-  } catch (error) { console.error('놀이를 시작하지 못했어요.', error); }
-  finally { renderCompanion(await window.comtriever.getState()); }
+    const result = await window.comtriever.startPlay(kind);
+    if (!result.ok) message = result.message;
+  } catch { message = '놀이를 시작하지 못했어요. 다시 시도해 주세요.'; }
+  renderCompanion(await window.comtriever.getState());
+  const button = kind === 'snack' ? snackButton : ballButton;
+  if (message && !button.disabled) button.querySelector('small').textContent = message;
 }
-document.querySelector('#giveSnackButton').addEventListener('click', () => play('snack'));
-document.querySelector('#playBallButton').addEventListener('click', () => play('ball'));
+snackButton.addEventListener('click', () => play('snack'));
+ballButton.addEventListener('click', () => play('ball'));
 document.querySelector('#stopCompanionButton').addEventListener('click', () => window.comtriever.stopPlay());
-for (const [id, option] of [['windowWalkToggle', 'windowWalking'], ['welcomeToggle', 'welcomeBack']]) {
+document.querySelector('#typingPermissionButton').addEventListener('click', () => window.comtriever.openTypingPermission());
+for (const [id, option] of [['typingToggle', 'typingAvoidance'], ['windowWalkToggle', 'windowWalking'], ['welcomeToggle', 'welcomeBack']]) {
   document.querySelector('#' + id).addEventListener('change', (event) => window.comtriever.setCompanionOption(option, event.target.checked));
 }
 
@@ -158,8 +190,14 @@ reminderForm.addEventListener('submit', async (event) => {
 });
 
 function renderReminderList(reminders) {
+  // Leave the existing controls in place during unrelated state and clock updates.
+  const snapshot = JSON.stringify(reminders);
+  if (snapshot === renderedReminderList) return;
+  renderedReminderList = snapshot;
   const list = document.querySelector('#reminderList');
-  document.querySelector('#scheduleCount').textContent = `${reminders.filter((r) => r.status !== 'done').length}개의 약속`;
+  const focused = document.activeElement;
+  const focusedId = list.contains(focused) ? focused.closest('.reminder-row')?.dataset.id : null;
+  document.querySelector('#scheduleCount').textContent = `남은 일정 ${reminders.filter((r) => r.status !== 'done').length}개`;
   list.replaceChildren();
   if (!reminders.length) {
     const empty = document.createElement('div');
@@ -195,6 +233,7 @@ function renderReminderList(reminders) {
     for (const [action, label] of options) {
       const button = document.createElement('button');
       button.type = 'button';
+      button.dataset.action = action;
       button.textContent = label;
       button.setAttribute('aria-label', `${reminder.title} ${label}`);
       button.addEventListener('click', async () => {
@@ -206,6 +245,10 @@ function renderReminderList(reminders) {
     }
     row.append(actions);
     list.append(row);
+  }
+  if (focusedId && focused.dataset.action) {
+    const row = list.querySelector(`[data-id="${CSS.escape(focusedId)}"]`);
+    row?.querySelector(`[data-action="${CSS.escape(focused.dataset.action)}"]`)?.focus({ preventScroll: true });
   }
 }
 

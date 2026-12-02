@@ -30,6 +30,7 @@ function stepBody(body, bounds, seconds, options = {}) {
       return { ...next, y: surface.y - options.foot.y, vx: 0, vy: 0, settled: true, landed: true, support: surface };
     }
     if (next.y >= bounds.bottom) {
+      if (options.plantFeet) return { ...next, y: bounds.bottom, vx: 0, vy: 0, settled: true, landed: true };
       landed ||= next.vy > 130;
       next.y = bounds.bottom;
       next.vy = next.vy > 150 ? -next.vy * bounce : 0;

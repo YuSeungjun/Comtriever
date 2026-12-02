@@ -5,14 +5,21 @@ const fs = require('node:fs');
 const os = require('node:os');
 const assert = require('node:assert/strict');
 const behavior = require('../src/pet-behavior');
-const { footGeometry } = require('../src/surfaces');
+const surfaces = require('../src/surfaces');
+const nativeSurfaces = surfaces.exposedSurfaces;
+let fixture;
+// The real helper still tracks our native window. Unrelated desktop apps must not
+// catch the falling pet or shorten the walk this fixture is intended to exercise.
+surfaces.exposedSurfaces = (rows, areas) => nativeSurfaces(rows.filter(row => row.pid === fixture?.pid), areas);
+const { exposedSurfaces, footGeometry } = surfaces;
 // Keep the production event path, shortening only absence duration for this test.
 const OriginalPresence = behavior.Presence;
 behavior.Presence = class extends OriginalPresence { constructor() { super({ threshold: 250, cooldown: 100 }); } };
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'comtriever-surfaces-'));
 app.setPath('userData', directory);
 // Window walking is enabled by default, including in desktopOnly mode.
-fs.writeFileSync(path.join(directory, 'state.json'), JSON.stringify({ displayMode: 'desktopOnly', launchAtLogin: false }));
+fs.writeFileSync(path.join(directory, 'state.json'), JSON.stringify({
+  profileVersion: 1, adopted: true, petName: '픽셀', appearance: process.env.COMTRIEVER_TEST_SKIN || 'pixel', displayMode: 'desktopOnly', launchAtLogin: false }));
 process.env.COMTRIEVER_TEST_MODE = '1';
 process.env.COMTRIEVER_TEST_SURFACES = '1';
 require('../src/main');
@@ -22,7 +29,6 @@ async function until(fn, label, timeout = 15000) {
   while (Date.now() < end) { if (await fn()) return; await delay(40); }
   throw new Error(`Timed out: ${label}`);
 }
-let fixture;
 let fixtureBounds;
 const errors = [];
 app.on('web-contents-created', (_e, contents) => contents.on('console-message', (_e, level, message) => { if (level === 3) errors.push(message); }));
@@ -63,15 +69,42 @@ app.whenReady().then(async () => {
     const command = (input) => fixture.stdin.write(JSON.stringify(input) + '\n');
     await until(() => fixtureBounds, 'external fixture window');
     const area = screen.getPrimaryDisplay().workArea;
-    command({ action: 'move', x: area.x + 120, y: area.y + 360 });
-    await until(() => Math.abs(fixtureBounds.y - (area.y + 360)) < 2, 'fixture positioned');
-    const foot = footGeometry(pet.getBounds(), 188);
+    const state = await ui('window.comtriever.getState()');
+    const foot = footGeometry(pet.getBounds(), state.petSizePx, state.appearance);
+    const fixtureY = area.y + Math.max(360, Math.ceil(foot.y) + 24);
+    command({ action: 'move', x: area.x + 120, y: fixtureY });
+    await until(() => Math.abs(fixtureBounds.y - fixtureY) < 2, 'fixture positioned');
     // Place close to this ledge so unrelated live windows above the fixture
     // cannot correctly catch the pet first during a long fall.
     const place = async (offset = 12, cancelled = false) => {
+      command({ action: 'show' });
       await delay(450);
       const b = pet.getBounds();
-      const x = fixtureBounds.x + 240 - (foot.left + foot.right) / 2;
+      // Other desktop pets can cover a large portion of a normal window. Move only
+      // our fixture and choose a genuinely exposed ledge that fits the current skin.
+      const landingX = () => {
+        const rows = JSON.parse(execFileSync(path.join(__dirname, '../build/native/window-surfaces'), [String(process.pid)], { input: 'snapshot\n', encoding: 'utf8' }));
+        const limits = windows => exposedSurfaces(windows, [area]).filter(s => s.id === fixtureBounds.id)
+          .map(s => ({ left: Math.max(area.x, s.left - foot.left), right: Math.min(area.x + area.width - b.width, s.right - foot.right) }));
+        const current = limits(rows);
+        const shifted = limits(rows.map(row => row.id === fixtureBounds.id ? { ...row, x: row.x + 100, y: row.y + 35 } : row));
+        const valid = current.flatMap(start => shifted.map(end => ({
+          left: Math.max(start.left, end.left - 100), right: Math.min(start.right, end.right - 100),
+        }))).filter(s => s.right >= s.left).sort((a, b) => (b.right - b.left) - (a.right - a.left));
+        if (!valid.length) return null;
+        // Sunny needs room for the full recorded rise, strides and sit on one side.
+        const span = valid[0];
+        return Math.round(span.left + (span.right - span.left) * (state.appearance === 'sunny' ? .12 : .5));
+      };
+      let x = landingX();
+      for (const fixtureX of [area.x + 10, area.x + area.width - fixtureBounds.width - 115]) {
+        if (x !== null) break;
+        command({ action: 'move', x: fixtureX, y: fixtureBounds.y });
+        await until(() => Math.abs(fixtureBounds.x - fixtureX) < 2, 'move fixture to an exposed ledge');
+        await delay(400);
+        x = landingX();
+      }
+      assert.notEqual(x, null, 'fixture has exposed room for both paws');
       const y = fixtureBounds.y - foot.y + offset;
       await run(`window.comtriever.startPetDrag({screenX:${b.x + 100},screenY:${b.y + 100}})`);
       await until(() => nativeLayer() === 3, 'temporary elevation during drag');
@@ -99,10 +132,10 @@ app.whenReady().then(async () => {
     };
     await switchMode('alwaysOnTop');
     await until(() => run('pet.dataset.perched === "true"'), 'support restored in always-on-top mode');
-    assert.equal(nativeLayer(), 3);
+    await until(() => nativeLayer() === 3, 'new macOS window is visible at the floating level');
     await switchMode('desktopOnly');
     await until(() => run('pet.dataset.perched === "true"'), 'support restored in desktop mode');
-    assert.equal(nativeLayer(), 3);
+    await until(() => nativeLayer() === 3, 'new macOS window is visible at the floating level');
     assert.equal(pet.isVisibleOnAllWorkspaces(), false);
 
     // Taking the pet down restores its normal window level immediately on release.
@@ -117,7 +150,12 @@ app.whenReady().then(async () => {
     await place();
     const original = pet.getBounds();
     command({ action: 'move', x: fixtureBounds.x + 100, y: fixtureBounds.y + 35 });
-    await until(() => Math.abs(pet.getBounds().x - original.x - 100) < 4 && Math.abs(pet.getBounds().y + foot.y - fixtureBounds.y) < 2, 'ride moving window');
+    try {
+      await until(() => Math.abs(pet.getBounds().x - original.x - 100) < 4 && Math.abs(pet.getBounds().y + foot.y - fixtureBounds.y) < 2, 'ride moving window');
+    } catch (error) {
+      console.error('Moving fixture geometry', { original, foot, current: pet.getBounds(), fixtureBounds });
+      throw error;
+    }
     await ui('window.comtriever.setWanderEnabled(true)');
     const walkStart = pet.getBounds().x;
     await until(() => Math.abs(pet.getBounds().x - walkStart) > 12, 'walk on ledge');
@@ -147,10 +185,10 @@ app.whenReady().then(async () => {
     console.log('PASS temporary elevation, saved-mode preservation, mode changes while perched, taking down, following, walking, minimize, close and feature toggle');
 
     await switchMode('alwaysOnTop');
-    assert.equal(nativeLayer(), 3);
+    await until(() => nativeLayer() === 3, 'new macOS window is visible at the floating level');
     await ui('window.comtriever.setCompanionOption("windowWalking", false)');
     await until(() => run('companionState.windowWalking === false'), 'window walking disabled in always-on-top mode');
-    assert.equal(nativeLayer(), 3, 'explicit always-on-top preference still wins');
+    await until(() => nativeLayer() === 3, 'explicit always-on-top preference still wins');
     await ui('window.comtriever.setCompanionOption("windowWalking", true)');
 
     const rect = JSON.parse(await run('JSON.stringify(pet.getBoundingClientRect().toJSON())'));

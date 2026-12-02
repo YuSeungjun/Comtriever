@@ -9,6 +9,7 @@ const mode = process.env.COMTRIEVER_TOY_MODE || 'alwaysOnTop';
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'comtriever-toy-native-'));
 app.setPath('userData', directory);
 fs.writeFileSync(path.join(directory, 'state.json'), JSON.stringify({
+  profileVersion: 1, adopted: true, petName: '픽셀', appearance: 'pixel',
   displayMode: mode, wanderEnabled: false, windowWalking: false, launchAtLogin: false,
   progress: { fullness: 90, fedAt: Date.now() },
 }));

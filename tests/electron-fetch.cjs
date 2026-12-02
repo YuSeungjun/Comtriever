@@ -8,6 +8,8 @@ const model = require('../src/companion-model');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'comtriever-fetch-'));
 app.setPath('userData', directory);
 fs.writeFileSync(path.join(directory, 'state.json'), JSON.stringify({
+  profileVersion: 1, adopted: true, petName: '픽셀', appearance: process.env.COMTRIEVER_TEST_SKIN || 'pixel',
+  petSize: process.env.COMTRIEVER_TEST_SIZE || 'medium',
   wanderEnabled: false, windowWalking: false, launchAtLogin: false,
   progress: { fullness: 18, fedAt: Date.now() },
 }));
@@ -16,13 +18,25 @@ process.env.COMTRIEVER_TEST_MODE = '1';
 const controllerModule = require('../src/companion-controller');
 const OriginalController = controllerModule.CompanionController;
 let controller;
+let observeCatch;
 const catches = [];
+const grips = [];
 controllerModule.CompanionController = class extends OriginalController {
   constructor(host) { super(host); controller = this; }
   catchBall(session) {
     const position = this.host.pet().getBounds();
     super.catchBall(session);
-    catches.push({ session, round: session.rounds, position });
+    catches.push({ session, catchId: session.catchId, round: session.rounds, position });
+    observeCatch?.(session);
+    observeCatch = null;
+  }
+  setBallMuzzle(catchId, point, sender) {
+    const previous = this.play?.muzzle;
+    super.setBallMuzzle(catchId, point, sender);
+    if (this.play?.muzzle && this.play.muzzle !== previous) {
+      grips.push({ catchId, point, body: { ...this.play.body }, viewport: this.host.pet().getContentBounds(),
+        toy: this.play.window.getContentBounds() });
+    }
   }
 };
 let clockOffset = 0;
@@ -37,7 +51,7 @@ async function until(fn, label, timeout = 15000) {
 }
 const errors = [];
 app.on('web-contents-created', (_event, contents) => {
-  contents.on('console-message', (_e, level, message) => { if (level === 3) errors.push(message); });
+  contents.on('console-message', (_e, level, message, line, source) => { if (level === 3) errors.push(`${source}:${line} ${message}`); });
 });
 
 app.whenReady().then(async () => {
@@ -59,16 +73,38 @@ app.whenReady().then(async () => {
     const origin = pet.getBounds();
     await run('window.playEvents=[]; window.comtriever.onPlay(p => window.playEvents.push(p)); void 0');
     const state = () => controller.host.state();
+    const sunny = process.env.COMTRIEVER_TEST_SKIN === 'sunny';
+    assert.equal(controller.host.appearance(), sunny ? 'sunny' : 'pixel');
     const buttonsLocked = async () => {
       await until(() => run('document.querySelector("#snackButton").disabled && document.querySelector("#ballButton").disabled && !document.querySelector("#stopPlayButton").disabled'), 'pet controls locked');
       await until(() => ui('document.querySelector("#giveSnackButton").disabled && document.querySelector("#playBallButton").disabled && !document.querySelector("#stopCompanionButton").disabled'), 'settings controls locked');
     };
     const waitForCatch = async (round) => {
       await until(() => controller.play?.stage === 'waiting' && controller.play.rounds === round, `catch ${round} waits in place`);
-      await until(() => run('playingWithToy && animator.currentName === "idle"'), 'dog waits with ball');
+      await until(() => run('playingWithToy && animator.currentName === (companionState.appearance === "sunny" ? "holdBall" : "idle")'), 'dog waits with ball');
       const caught = catches.at(-1);
       assert.equal(caught.session, controller.play);
       assert.equal(caught.round, round);
+      assert.equal(await run("window.playEvents.filter(p => p.phase === 'waiting').at(-1).catchId"), caught.catchId);
+      assert.equal(new Set(catches.map(catchInfo => catchInfo.catchId)).size, catches.length, 'each catch has its own grip');
+      if (sunny) {
+        const samples = () => grips.filter(sample => sample.catchId === caught.catchId);
+        await until(() => run('animator.carrying && animator.presentedSource === animator.manifest.restSource'), 'holds the ball seated');
+        const waiting = await run("window.playEvents.filter(p => p.phase === 'waiting').at(-1)");
+        assert.ok(samples().length >= 2, 'ball tracks the jaw as the haunches lower');
+        assert.ok(samples()[0].point.x > 0.5 === (waiting.direction === 'right'), 'first sitting frame follows the chase direction');
+        for (const { point, body, viewport, toy } of samples()) {
+          assert.ok(Math.abs(toy.x + toy.width / 2 - (body.x + 32)) <= 1 && Math.abs(toy.y + toy.height / 2 - (body.y + 32)) <= 1,
+            'native ball follows the seated jaw even near the display edge');
+          assert.ok(Math.abs(body.x + 32 - (viewport.x + viewport.width * point.x)) < 0.001);
+          assert.ok(Math.abs(body.y + 32 - (viewport.y + viewport.height * point.y)) < 0.001);
+        }
+        const { muzzle, catchId } = controller.play;
+        controller.setBallMuzzle(catchId - 1, { x: 0.2, y: 0.3 }, pet.webContents);
+        controller.setBallMuzzle(catchId, { x: 0.2, y: -1 }, pet.webContents);
+        controller.setBallMuzzle(catchId, { x: 0.2, y: 0.3 }, settings.webContents);
+        assert.equal(controller.play.muzzle, muzzle, 'ignores stale, out-of-bounds and non-pet reports');
+      }
       assert.deepEqual(pet.getBounds(), caught.position, 'dog stays exactly where it picked up the ball');
       await buttonsLocked();
     };
@@ -79,10 +115,57 @@ app.whenReady().then(async () => {
       assert.equal(await run('fullnessGauge.dataset.direction'), 'loss');
       const position = pet.getBounds();
       await until(() => run(`(() => { const value = new DOMMatrix(getComputedStyle(fullnessFill).transform).d; return value < ${change.from / 100} && value > ${change.to / 100}; })()`), 'gauge visibly moves downward', 1200);
-      assert.ok(await run('fullnessGauge.getBoundingClientRect().top > bubble.getBoundingClientRect().bottom + 7'), 'gauge stays clear of the speech bubble and its tail');
-      assert.equal(await run('hitTest.hit({x:fullnessGauge.offsetLeft,y:fullnessGauge.offsetTop + 8})'), false, 'gauge passes clicks through');
+      const liveGauge = () => run(`(() => {
+        const win = fullnessGauge.ownerDocument.defaultView;
+        const r = fullnessGauge.getBoundingClientRect();
+        return { x: win.screenX + r.left, y: win.screenY + r.top, width: r.width, height: r.height };
+      })()`);
+      const gaugeWindow = sunny ? BrowserWindow.getAllWindows().find(w => w.webContents.getURL() === 'about:blank') : pet;
+      assert.ok(gaugeWindow?.isVisible(), 'native gauge is on screen');
+      const badge = await liveGauge();
+      const speechBottom = await run('window.screenY + bubble.getBoundingClientRect().bottom');
+      assert.ok(badge.y > speechBottom + 7, 'gauge stays below speech ' + JSON.stringify({ badge, speechBottom, position, round }));
+      if (sunny) {
+        assert.equal(await run('fullnessGauge.ownerDocument.defaultView === fullnessPopup && !fullnessPopup.closed'), true);
+        assert.equal(await run('fullnessPopup.getComputedStyle(fullnessGauge).pointerEvents'), 'none');
+        assert.equal(badge.width, 42);
+        if (round === 1) {
+          const x = area.x + Math.round((area.width - position.width) / 2);
+          const y = area.y + Math.round((area.height - position.height) / 2);
+          pet.setPosition(x, y);
+          await delay(100);
+          const centered = await liveGauge();
+          pet.setPosition(x + 32, y - 24);
+          await until(async () => {
+            const moved = await liveGauge();
+            return moved.x === centered.x + 32 && moved.y === centered.y - 24;
+          }, 'Sunny meter follows the pet on both axes', 750);
+          const beforeTurn = await liveGauge();
+          const facing = await run('stage.dataset.facing');
+          await run(`setDirection("${facing === 'left' ? 'right' : 'left'}")`);
+          await delay(150);
+          assert.deepEqual(await liveGauge(), beforeTurn, 'turning in place keeps the meter steady');
+          await run(`setDirection("${facing}")`);
+
+          const left = centered.x + centered.width / 2 - x < position.width / 2;
+          const edgeX = left ? area.x - 20 : area.x + area.width - centered.width + 20;
+          pet.setPosition(Math.round(x + edgeX - centered.x), y);
+          await until(async () => {
+            const edge = await liveGauge();
+            const inset = left ? edge.x - area.x : area.x + area.width - edge.x - edge.width;
+            return inset >= 0 && inset <= 6;
+          }, 'entire meter fits at the display edge', 750);
+          pet.setPosition(position.x, position.y);
+          await until(async () => {
+            const restored = await liveGauge();
+            return restored.x === badge.x && restored.y === badge.y;
+          }, 'meter returns to its original offset after edge clamping', 750);
+        }
+      } else {
+        assert.equal(await run('hitTest.hit({x:fullnessGauge.offsetLeft,y:fullnessGauge.offsetTop + 8})'), false, 'gauge passes clicks through');
+      }
       await delay(250);
-      fs.writeFileSync(path.join(directory, `energy-${round}.png`), (await pet.webContents.capturePage()).toPNG());
+      fs.writeFileSync(path.join(directory, `energy-${round}.png`), (await gaugeWindow.webContents.capturePage()).toPNG());
       await until(() => run(`Math.abs(new DOMMatrix(getComputedStyle(fullnessFill).transform).d - ${change.to / 100}) < 0.000001`), 'gauge reaches remaining fullness');
       assert.equal(await run('fullnessValue.textContent'), `${Math.round(change.to)}%`);
       assert.deepEqual(pet.getBounds(), position, 'waiting dog does not drift back while the gauge animates');
@@ -125,6 +208,8 @@ app.whenReady().then(async () => {
       const before = structuredClone(state().progress);
       input('mouseDown');
       await until(() => controller.play?.stage === 'aim' && session.dragging && toyRun('held !== null'), 'pick up held ball');
+      controller.setBallMuzzle(session.catchId, { x: 0.2, y: 0.3 }, pet.webContents);
+      assert.equal(session.muzzle, null, 'picking up the ball immediately detaches it from the dog');
       const stationary = pet.getBounds();
       await delay(100);
       assert.deepEqual(pet.getBounds(), stationary, 'dog waits while user holds the ball');
@@ -136,8 +221,9 @@ app.whenReady().then(async () => {
         input('mouseUp');
         assert.ok(Math.abs(toy.getBounds().x - lastPosition.x) < 2, 'cancel keeps the last ball position');
       } else {
-        for (let i = 0; i < 5; i++) { input('mouseMove', 80, 54); await delay(25); }
-        input('mouseUp', 80, 54);
+        const toward = round === 2 ? 48 : 80;
+        for (let i = 0; i < 5; i++) { input('mouseMove', toward, 54); await delay(25); }
+        input('mouseUp', toward, 54);
       }
       if (round < 4) {
         await waitForCatch(round);
@@ -162,11 +248,44 @@ app.whenReady().then(async () => {
     assert.equal((await ui('window.comtriever.startPlay("snack")')).ok, true);
     await until(() => !controller.play && model.fullness(state().progress) > 20, 'snack restores energy');
     await until(() => ui('!document.querySelector("#playBallButton").disabled'), 'ball available after snack');
+    await until(() => run("!fullnessGauge.hidden && fullnessGauge.dataset.direction === 'gain'"), 'snack shows the gain gauge');
+    await until(() => run("fullnessValue.textContent === Math.round(window.playEvents.findLast(p => p.kind === 'snack' && p.fullnessChange).fullnessChange.to) + '%'"), 'snack gauge reaches restored fullness');
+    await until(() => run('fullnessGauge.hidden && !fullnessPopup'), 'snack gauge fades and closes', 4500);
+    const pickup = sunny ? new Promise(resolve => { observeCatch = resolve; }) : null;
     assert.equal((await ui('window.comtriever.startPlay("ball")')).ok, true);
-    await waitForCatch(1);
+    if (pickup) {
+      const caught = await pickup;
+      assert.equal(caught.muzzle, null, 'the new ball is still at its catch position');
+      const throwAgain = type => caught.window.webContents.sendInputEvent({ type, x: 64, y: 64, button: 'left', clickCount: 1 });
+      throwAgain('mouseDown');
+      await until(() => caught.stage === 'aim', 'the native ball accepts input during pickup');
+      const before = { ...caught.body };
+      controller.setBallMuzzle(caught.catchId, { x: 0.9, y: 0.2 }, pet.webContents);
+      assert.deepEqual(caught.body, before, 'a delayed grip never pulls the ball away from the pointer');
+      const edge = { screenX: area.x + caught.dragging.x, screenY: area.y + area.height - 64 + caught.dragging.y };
+      const ballInput = phase => caught.window.webContents.executeJavaScript(`window.comtriever.toyPointer(${JSON.stringify(phase)}, ${JSON.stringify(edge)})`);
+      await ballInput('move');
+      await delay(160);
+      await ballInput('end');
+      throwAgain('mouseUp');
+    }
+    await waitForCatch(sunny ? 2 : 1);
+    if (sunny) {
+      const b = pet.getBounds();
+      assert.ok(b.x < area.x, 'native photo window can bring its muzzle to the left edge');
+      assert.ok(b.x + 30 + 108 / 840 * controller.host.petSize() >= area.x - 1, 'only its transparent walking margin overhangs');
+    }
     await ui('document.querySelector("#stopCompanionButton").click()');
     await until(() => !controller.busy && !BrowserWindow.getAllWindows().some((w) => w.webContents.getURL().endsWith('/toy.html')), 'stop removes waiting ball');
     await until(() => run('!playingWithToy && !busy'), 'stop restores pet');
+    if (sunny) {
+      const b = pet.getBounds();
+      const pointer = { screenX: b.x + b.width / 2, screenY: b.y + b.height / 2 };
+      await run(`window.comtriever.startPetDrag(${JSON.stringify(pointer)})`);
+      await run(`window.comtriever.movePetDrag(${JSON.stringify({ ...pointer, screenX: pointer.screenX + area.width / 4 })})`);
+      await run('window.comtriever.endPetDrag({cancelled:true})');
+      await until(() => pet.getBounds().x >= area.x && !controller.busy && run('!airborne && !busy'), 'edge dog can be dragged back onto the desktop');
+    }
     assert.equal((await ui('window.comtriever.startPlay("ball")')).ok, true);
     await waitForCatch(1);
     clockOffset += 20 * 60000;

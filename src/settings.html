@@ -25,7 +25,25 @@
         <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5L12 3Z"/></symbol>
       </defs>
     </svg>
-    <main class="panel">
+    <main id="profilePanel" class="profile-page" hidden>
+      <header class="profile-brand"><img src="../logo/AppIcon_RetrieverFace.png" alt="">comtriever<span>.</span></header>
+      <form id="profileForm" novalidate>
+        <h1 id="profileHeading">어떤 모습이 좋아요?</h1>
+        <fieldset class="skin-choices"><legend>강아지 모습</legend>
+          <label class="skin-card"><input type="radio" name="appearance" value="pixel"><span class="skin-portrait pixel"><img id="pixelPreview" src="./assets/retriever/retriever-idle-1.png" alt=""></span><span class="skin-label">도트 그림<span class="skin-check" aria-hidden="true">✓</span></span></label>
+          <label class="skin-card"><input type="radio" name="appearance" value="sunny"><span class="skin-portrait sunny"><img id="sunnyPreview" alt=""><span id="sunnyMissing" hidden>불러오기 필요</span></span><span class="skin-label">실제 모습<span class="skin-check" aria-hidden="true">✓</span></span></label>
+        </fieldset>
+        <div id="importHelp" hidden>실제 모습을 불러오려면 Bisqit 앱을 선택해 주세요. <button type="button" id="importSunny">Bisqit 앱 선택…</button></div>
+        <label class="name-label" for="petName">강아지 이름</label>
+        <input id="petName" type="text" placeholder="이름을 지어주세요" autocomplete="off" required aria-describedby="nameHint" aria-errormessage="nameError">
+        <p id="nameError" role="alert"></p>
+        <p id="nameHint">1~20자 · 나중에 설정에서 바꿀 수 있어요.</p>
+        <p id="profileFeedback" role="status"></p>
+        <button class="adopt-button" id="saveProfile" type="submit">데려오기</button>
+        <button class="cancel-profile" id="cancelProfile" type="button" hidden>취소</button>
+      </form>
+    </main>
+    <main class="panel" id="dashboard" hidden>
       <div class="app-chrome">
         <header class="header">
           <div class="brand">
@@ -54,19 +72,19 @@
           <div class="bond-stats"><div><svg class="icon" aria-hidden="true"><use href="#i-heart" /></svg><span id="petCount">쓰다듬기 0</span></div><div><svg class="icon" aria-hidden="true"><use href="#i-ball" /></svg><span id="playCount">함께 놀기 0</span></div><div><svg class="icon" aria-hidden="true"><use href="#i-check" /></svg><span id="doneCount">일정 완료 0</span></div></div>
         </section>
         <section class="play-section">
-          <div class="section-heading"><h2>리트리버 행동</h2><span>잠깐이어도 좋아요</span></div>
+          <div class="section-heading"><h2>돌보기</h2></div>
           <div class="play-actions">
-            <button type="button" id="giveSnackButton" class="snack-action"><svg class="play-icon icon" aria-hidden="true"><use href="#i-bone" /></svg><span><strong>간식 던지기</strong><small>맛있는 간식</small></span></button>
-            <button type="button" id="playBallButton" class="ball-action"><svg class="play-icon icon" aria-hidden="true"><use href="#i-ball" /></svg><span><strong>공놀이</strong><small>공을 던져주세요</small></span></button>
-            <button type="button" id="sendHomeButton" class="home-action"><svg class="play-icon icon" aria-hidden="true"><use href="#i-home" /></svg><span><strong>집으로 보내기</strong><small>집에서 쉬기</small></span></button>
-            <button type="button" id="callBackButton" class="return-action"><svg class="play-icon icon" aria-hidden="true"><use href="#i-return" /></svg><span><strong>다시 부르기</strong><small>다시 함께하기</small></span></button>
+            <button type="button" id="giveSnackButton" class="snack-action"><svg class="play-icon icon" aria-hidden="true"><use href="#i-bone" /></svg><span><strong>간식 던지기</strong><small></small></span></button>
+            <button type="button" id="playBallButton" class="ball-action"><svg class="play-icon icon" aria-hidden="true"><use href="#i-ball" /></svg><span><strong>공놀이</strong><small></small></span></button>
+            <button type="button" id="sendHomeButton" class="home-action"><svg class="play-icon icon" aria-hidden="true"><use href="#i-home" /></svg><span><strong>집으로 보내기</strong><small></small></span></button>
+            <button type="button" id="callBackButton" class="return-action"><svg class="play-icon icon" aria-hidden="true"><use href="#i-return" /></svg><span><strong>다시 부르기</strong><small></small></span></button>
           </div>
-          <div class="fullness-row"><label for="fullnessProgress">배고픔</label><progress id="fullnessProgress" value="30" max="100"></progress><span id="fullnessText">30%</span></div>
+          <div class="fullness-row"><label for="fullnessProgress">배부름</label><progress id="fullnessProgress" value="30" max="100"></progress><span id="fullnessText">30%</span></div>
           <button class="text-button" id="stopCompanionButton" type="button" disabled>놀이 그만하기</button>
         </section>
         <details class="guide section">
           <summary><span class="guide-mark" aria-hidden="true">*</span><span>리트리버와 친해지는 방법</span><svg class="guide-chevron icon" aria-hidden="true"><use href="#i-chevron" /></svg></summary>
-          <div class="guide-content"><p><strong>살살 쓰다듬기</strong>누른 채 머리·몸·배를 살살 문질러 주세요.</p><p><strong>안아주고 내려놓기</strong>가만히 0.4초 누른 뒤 옮겨보세요. 움직이다 놓으면 폴짝 날아가 사뿐히 내려와요.</p><p><strong>공 다시 던지기</strong>공을 주우면 그 자리에서 물고 기다려요. 입 앞의 공을 잡아 다시 던져주세요. 한 번 주울 때마다 배고픔 게이지가 노란색으로 5%p 줄어들고, 0%가 되면 배고파서 쉬어요. 놀이 중에는 그만 버튼으로 끝낼 수 있어요.</p><p><strong>창 위에서 쉬기</strong>창 윗부분으로 들어 올려 놓아주세요. 창을 옮기면 따라가고, 닫으면 내려와요.</p><small>강아지를 우클릭하면 놀이 메뉴를 고정할 수 있어요.</small></div>
+          <div class="guide-content"><p><strong>살살 쓰다듬기</strong>누른 채 머리·몸·배를 살살 문질러 주세요.</p><p><strong>안아주고 내려놓기</strong>가만히 0.4초 누른 뒤 옮겨보세요. 움직이다 놓으면 폴짝 날아가 사뿐히 내려와요.</p><p><strong>공 다시 던지기</strong>공을 주우면 그 자리에서 물고 기다려요. 입 앞의 공을 잡아 다시 던져주세요. 한 번 주울 때마다 배부름 게이지가 노란색으로 5%p 줄어들고, 0%가 되면 배고파서 쉬어요. 놀이 중에는 그만 버튼으로 끝낼 수 있어요.</p><p><strong>창 위에서 쉬기</strong>창 윗부분으로 들어 올려 놓아주세요. 창을 옮기면 따라가고, 닫으면 내려와요.</p><small>강아지를 우클릭하면 놀이 메뉴를 고정할 수 있어요.</small></div>
         </details>
       </div>
 
@@ -79,12 +97,13 @@
             <button class="form-submit" type="submit"><svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>일정 추가</button>
             <p id="reminderFeedback" class="feedback" role="status"></p>
           </form>
-          <p class="form-note">앱이 켜져 있을 때 알려드려요.<br />놓친 일정은 다음에 앱을 열면 다시 확인할 수 있어요.</p>
+          <p class="form-note">컴트리버가 켜져 있을 때 알려드려요.<br />놓친 일정은 다음에 앱을 열면 볼 수 있어요.</p>
         </section>
-        <section class="schedule-section"><div class="section-heading"><h2>나의 일정</h2><span id="scheduleCount">0개의 약속</span></div><div id="reminderList" class="reminder-list"></div></section>
+        <section class="schedule-section"><div class="section-heading"><h2>나의 일정</h2><span id="scheduleCount">남은 일정 0개</span></div><div id="reminderList" class="reminder-list"></div></section>
       </div>
 
       <div id="preferencesPanel" class="tab-panel" hidden>
+        <section class="section profile-preference"><div><h2>나의 리트리버</h2><span id="profileSummary"></span></div><button id="editProfile" type="button">이름과 모습 바꾸기</button></section>
         <section class="section display-section">
           <h2>화면에 머무는 방법</h2>
           <div class="mode-group" role="group" aria-label="표시 방식">
@@ -96,14 +115,17 @@
         <section class="section habits-section">
           <h2>우리의 일상</h2>
           <label class="switch-row" for="wanderToggle"><span><strong>혼자 산책하기</strong><small>쉬는 동안 가끔 짧게 걸어요.</small></span><input class="switch-input" id="wanderToggle" type="checkbox" checked /><span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span></label>
+          <label class="switch-row" for="typingToggle"><span><strong>입력 자리 비켜주기</strong><small>글을 쓰는 자리를 가리면 옆으로 비켜요.</small></span><input class="switch-input" id="typingToggle" type="checkbox" checked /><span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span></label>
+          <div class="window-walk-note" id="typingAccess" hidden><span>입력 위치를 확인하려면 손쉬운 사용 권한이 필요해요.</span> <button type="button" id="typingPermissionButton">손쉬운 사용 설정 열기</button></div>
           <label class="switch-row" for="windowWalkToggle"><span><strong>창 위에서 쉬고 걷기</strong><small>열린 창 위에도 자리를 잡아요.</small></span><input class="switch-input" id="windowWalkToggle" type="checkbox" checked /><span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span></label>
           <p class="feedback window-walk-note" id="windowWalkStatus" role="status"></p>
           <label class="switch-row" for="welcomeToggle"><span><strong>돌아오면 반겨주기</strong><small>잠깐 자리를 비워도, 반갑게 맞아줘요.</small></span><input class="switch-input" id="welcomeToggle" type="checkbox" checked /><span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span></label>
-          <label class="switch-row" for="launchAtLoginToggle"><span><strong>Mac 켤 때 함께 시작하기</strong><small>로그인하면 리트리버도 하루를 시작해요.</small></span><input class="switch-input" id="launchAtLoginToggle" type="checkbox" checked /><span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span></label>
+          <label class="switch-row" for="launchAtLoginToggle"><span><strong>Mac에 로그인할 때 시작</strong></span><input class="switch-input" id="launchAtLoginToggle" type="checkbox" checked /><span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span></label>
         </section>
       </div>
       <footer class="footer"><svg class="icon" aria-hidden="true"><use href="#i-paw" /></svg><span>작은리트리버와 함께하세요</span></footer>
     </main>
+    <script src="./profile.js"></script>
     <script src="./settings.js"></script>
   </body>
 </html>

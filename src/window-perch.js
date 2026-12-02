@@ -38,12 +38,12 @@ class WindowPerch {
     if (!this.current) return null;
     const bounds = this.host.bounds();
     if (!bounds) return null;
-    return surfaceLimits(this.current, footGeometry(bounds, this.host.petSize()), this.host.screenBounds(bounds));
+    return surfaceLimits(this.current, footGeometry(bounds, this.host.petSize(), this.host.appearance?.()), this.host.screenBounds(bounds));
   }
   nearby() {
     const b = this.host.bounds();
     if (!b || !this.host.enabled()) return false;
-    const foot = footGeometry(b, this.host.petSize());
+    const foot = footGeometry(b, this.host.petSize(), this.host.appearance?.());
     const limits = this.host.screenBounds(b);
     const surface = this.host.surfaces().filter((s) => Math.abs(b.y + foot.y - s.y) <= 24
       && b.x + foot.left >= s.left && b.x + foot.right <= s.right
@@ -65,7 +65,7 @@ class WindowPerch {
     this.lastTick = now;
     const previous = this.current;
     const candidates = this.host.surfaces().filter((s) => s.id === previous.id);
-    const foot = footGeometry(bounds, this.host.petSize());
+    const foot = footGeometry(bounds, this.host.petSize(), this.host.appearance?.());
     const surface = candidates.find((s) => {
       const x = bounds.x + s.windowX - previous.windowX;
       return x + foot.left >= s.left - 1 && x + foot.right <= s.right + 1;

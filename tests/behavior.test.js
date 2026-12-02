@@ -191,3 +191,14 @@ test('missing native helper fails closed and does not leave a polling timer', { 
   assert.equal(tracker.timer, null);
   assert.equal(tracker.child, null);
 });
+
+
+test('typing avoidance chooses a reachable side in global coordinates on a left-hand display', () => {
+  const { dodgeOptions, overlapsTyping } = require('../src/typing-avoidance');
+  const caret = { x: -950, y: -210, width: 2, height: 20 };
+  assert.ok(overlapsTyping({ x: -1000, y: -260, width: 100, height: 100 }, caret));
+  assert.equal(overlapsTyping({ x: 40, y: 10, width: 100, height: 100 }, caret), false);
+  assert.deepEqual(dodgeOptions(-1100, 100, 210, caret, { left: -1200, right: -1060 }),
+    [{ direction: -1, x: -1178 }]);
+  assert.deepEqual(dodgeOptions(-1100, 100, 210, caret, { left: -1160, right: -1060 }), []);
+});

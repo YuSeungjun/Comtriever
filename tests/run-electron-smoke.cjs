@@ -2,6 +2,17 @@ const { spawnSync, execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const adoptionDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'comtriever-adoption-'));
+for (const scenario of ['empty', 'migration', 'restart']) {
+  const empty = scenario === 'empty';
+  const adoption = spawnSync(require('electron'), [path.join(__dirname, 'electron-adoption.cjs')], {
+    stdio: 'inherit', timeout: 60000, env: { ...process.env,
+      COMTRIEVER_ADOPTION_DIR: empty ? fs.mkdtempSync(path.join(os.tmpdir(), 'comtriever-fresh-')) : adoptionDirectory,
+      COMTRIEVER_ADOPTION_RESTORE: scenario === 'restart' ? '1' : '0', COMTRIEVER_ADOPTION_EMPTY: empty ? '1' : '0',
+    },
+  });
+  if (adoption.error || adoption.signal || adoption.status !== 0) process.exit(1);
+}
 if (process.platform === 'darwin') {
   const trayTest = spawnSync(require('electron'), [path.join(__dirname, 'electron-tray.cjs')], {
     stdio: 'inherit', timeout: 30000, killSignal: 'SIGKILL',
@@ -79,4 +90,18 @@ if (process.platform === 'darwin') {
     console.error('Native window/behavior smoke failed:', result.error?.message ?? result.signal ?? result.status);
     process.exit(1);
   }
+  if (fs.existsSync(path.join(adoptionDirectory, 'retrievers', 'sunny.pack'))) {
+    for (const file of ['electron-frame-geometry.cjs', 'electron-sunny-rest.cjs', 'electron-sunny-motion.cjs', 'electron-sunny-chase.cjs', 'electron-release.cjs', 'electron-fetch.cjs', 'electron-hit-test.cjs', 'electron-surfaces.cjs']) {
+      const sunny = spawnSync(require('electron'), [path.join(__dirname, file)], {
+        stdio: 'inherit', timeout: 90000, env: { ...process.env, COMTRIEVER_TEST_SKIN: 'sunny' },
+      });
+      if (sunny.error || sunny.signal || sunny.status !== 0) {
+        console.error('Sunny smoke failed:', file, sunny.error?.message ?? sunny.signal ?? sunny.status);
+        process.exit(1);
+      }
+    }
+  }
 }
+
+const typingLayout = spawnSync(require('electron'), [path.join(__dirname, 'electron-typing-layout.cjs')], { stdio: 'inherit', timeout: 100000 });
+if (typingLayout.error || typingLayout.signal || typingLayout.status !== 0) process.exit(1);

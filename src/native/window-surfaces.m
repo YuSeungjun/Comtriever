@@ -4,9 +4,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+extern int monitorInteraction(void);
+
 // Geometry, IDs and system-overlay ownership only; no images, titles, or accessibility access.
 int main(int argc, const char *argv[]) {
   pid_t excludedPID = argc > 1 ? (pid_t)atoi(argv[1]) : getppid();
+  if (argc > 2 && strcmp(argv[2], "--interaction") == 0) return monitorInteraction();
   char command[32];
   while (fgets(command, sizeof(command), stdin)) {
     @autoreleasepool {

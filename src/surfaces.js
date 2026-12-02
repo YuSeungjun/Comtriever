@@ -32,9 +32,15 @@ function exposedSurfaces(windows, workAreas) {
   return surfaces;
 }
 
-function footGeometry(bounds, petSize) {
+function groundInset(petSize, appearance) {
+  // Reserve one button row and a gap below Sunny's lowest seated paw at 775/840.
+  return appearance === 'sunny' ? 32 + Math.ceil(petSize * (775 / 840 - 0.91)) : 14 + petSize * 0.09;
+}
+
+function footGeometry(bounds, petSize, appearance = 'pixel') {
   // Grounded sprites share the idle artwork's 91% baseline.
-  return { left: 30 + petSize * 0.3, right: 30 + petSize * 0.75, y: bounds.height - 14 - petSize * 0.09 };
+  const span = appearance === 'sunny' ? [0.32, 0.71] : [0.3, 0.75];
+  return { left: 30 + petSize * span[0], right: 30 + petSize * span[1], y: bounds.height - groundInset(petSize, appearance) };
 }
 
 function surfaceLimits(surface, foot, screenBounds) {
@@ -48,4 +54,4 @@ function landingSurface(before, after, surfaces, foot) {
     .sort((a, b) => a.y - b.y)[0] ?? null;
 }
 
-module.exports = { exposedSurfaces, footGeometry, surfaceLimits, landingSurface };
+module.exports = { exposedSurfaces, groundInset, footGeometry, surfaceLimits, landingSurface };
