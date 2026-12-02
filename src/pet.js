@@ -117,7 +117,7 @@ let latestChaseFrame;
 const muzzlePoint = document.querySelector('#muzzlePoint');
 
 function sunnyFrameShown(source, player) {
-  if (source.startsWith('retriever-art://sunny/sit/')) {
+  if (source.startsWith('retriever-art://ribbontriever/sit/')) {
     const index = Number(source.slice(source.lastIndexOf('/') + 1));
     if (index !== reportedSeat) window.comtriever.reportSunnySeat(index);
     reportedSeat = index;
@@ -154,11 +154,11 @@ const hitTest = new PetHitTest({
 const layout = new PetLayout(sprite);
 hitTest.onUpdate = () => {
   layout.update();
-  if (nativeFileDrag && sprite.dataset.skin === 'sunny' && stage.classList.contains('file-dragging') && !layout.accepts(hitTest.point)) {
+  if (nativeFileDrag && sprite.dataset.skin === 'ribbontriever' && stage.classList.contains('file-dragging') && !layout.accepts(hitTest.point)) {
     cancelFileHover();
   }
 };
-hitTest.fileTarget = point => sprite.dataset.skin === 'sunny' && (nativeFileDrag || stage.classList.contains('file-dragging'))
+hitTest.fileTarget = point => sprite.dataset.skin === 'ribbontriever' && (nativeFileDrag || stage.classList.contains('file-dragging'))
   ? layout.accepts(point) : undefined;
 window.comtriever.onFileDrag(active => {
   nativeFileDrag = active;
@@ -220,7 +220,7 @@ function showFullnessChange(change) {
     fullnessValue.textContent = `${Math.round(value)}%`;
     fullnessMeter.setAttribute('aria-valuenow', String(Math.round(value)));
   };
-  if (sprite.dataset.skin === 'sunny') openSunnyFullnessGauge();
+  if (sprite.dataset.skin === 'ribbontriever') openSunnyFullnessGauge();
   paint(from);
   fullnessGauge.hidden = false;
   // Animate from the actual value before eating/catching, in either direction.
@@ -327,7 +327,7 @@ function scheduleIdleTimers() {
 
 function scheduleIdleVariantTimer() {
   clearIdleVariantTimer();
-  if (animator?.manifest.skin === 'sunny' || !canPlayIdleVariant()) return;
+  if (animator?.manifest.skin === 'ribbontriever' || !canPlayIdleVariant()) return;
 
   idleVariantTimer = window.setTimeout(() => {
     idleVariantTimer = null;
@@ -418,7 +418,7 @@ function setSelectedFileAction(action) {
 }
 
 function acceptsFileDrag(event) {
-  if (sprite.dataset.skin !== 'sunny') return true;
+  if (sprite.dataset.skin !== 'ribbontriever') return true;
   return event.dataTransfer?.types.includes('Files') && layout.accepts({ x: event.clientX, y: event.clientY });
 }
 
@@ -1157,7 +1157,7 @@ window.comtriever.getState().then((state) => {
 
 let requestedSkin;
 async function setPetAppearance(skin, photoHost) {
-  const key = skin === 'sunny' ? photoHost : skin;
+  const key = skin === 'ribbontriever' ? photoHost : skin;
   if (requestedSkin === key) return;
   requestedSkin = key;
   try {
@@ -1226,7 +1226,7 @@ function strokePet(region, handSide, contact) {
 
 function applyCompanionState(state) {
   companionState = state;
-  if (fullnessPopup && state.appearance !== 'sunny') hideFullnessGauge();
+  if (fullnessPopup && state.appearance !== 'ribbontriever') hideFullnessGauge();
   setPetAppearance(state.appearance, state.sunnyPhotoHost);
   pet.setAttribute('aria-label', state.petName);
   document.documentElement.style.setProperty('--pet-size', state.petSizePx + 'px');

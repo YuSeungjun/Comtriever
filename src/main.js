@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, clipboard, dialog, ipcMain, nativeImage, powerMonitor, protocol, screen, shell } = require('electron');
+const { app, BrowserWindow, Menu, Tray, clipboard, ipcMain, nativeImage, powerMonitor, protocol, screen, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { execFile } = require('node:child_process');
@@ -11,7 +11,7 @@ const { exposedSurfaces, groundInset } = require('./surfaces');
 const { Presence } = require('./pet-behavior');
 const { InteractionMonitor, overlapsTyping, dodgeOptions } = require('./typing-avoidance');
 const { attachPetMouse } = require('./pet-mouse');
-const { loadSunny, importSunny, packedFrame, sunnyPoseInfo } = require('./sunny-pack');
+const { loadSunny, packedFrame, sunnyPoseInfo } = require('./sunny-pack');
 const { packagedFrame } = require('./packaged-frame');
 const { ART_WIDTH, buildGait, createChaseGait, distanceAt, walkingLimits } = require('./sunny-gait');
 const { pixelManifest, sunnyManifest } = require('./retriever-art');
@@ -19,7 +19,6 @@ const { pixelManifest, sunnyManifest } = require('./retriever-art');
 protocol.registerSchemesAsPrivileged([{ scheme: 'retriever-art', privileges: { standard: true, secure: true, corsEnabled: true, supportFetchAPI: true } }]);
 const nameSegments = new Intl.Segmenter('ko', { granularity: 'grapheme' });
 let sunny;
-let sunnyCachePath;
 let sunnySeat;
 
 const DEFAULT_STATE = {
@@ -273,7 +272,7 @@ function getPetWindowOptions(initialPosition, windowSize) {
 function attachFullnessWindow(owner) {
   owner.webContents.setWindowOpenHandler(({ url, features }) => {
     if (url !== 'about:blank' || features !== 'popup,comtriever-fullness=1' || owner !== petWindow
-        || !owner.isVisible() || effectiveAppearance() !== 'sunny') return { action: 'deny' };
+        || !owner.isVisible() || effectiveAppearance() !== 'ribbontriever') return { action: 'deny' };
     return { action: 'allow', overrideBrowserWindowOptions: {
       ...getPetWindowOptions(owner.getContentBounds(), { width: 128, height: 128 }),
       title: '배부름', backgroundColor: '#00000000', roundedCorners: false,
@@ -282,7 +281,7 @@ function attachFullnessWindow(owner) {
   });
   owner.webContents.on('did-create-window', (window) => {
     const bounds = owner.getContentBounds();
-    const body = bodyReport?.skin === 'sunny' && bodyReport.width === bounds.width ? bodyReport : null;
+    const body = bodyReport?.skin === 'ribbontriever' && bodyReport.width === bounds.width ? bodyReport : null;
     // Sample the hindquarters once so pose changes and turns cannot move the meter.
     const rear = body ? (body.flip ? body.right + 25 : body.left - 25) : bounds.width * .22;
     const top = body ? body.top + (body.bottom - body.top) * .52 : bounds.height * .58;
@@ -430,7 +429,7 @@ function loadState() {
       ...parsedState,
       petName: validName(parsedState.petName) || '',
       adopted: parsedState.adopted === true && Boolean(validName(parsedState.petName)),
-      appearance: parsedState.appearance === 'sunny' ? 'sunny' : 'pixel',
+      appearance: ['sunny', 'ribbontriever'].includes(parsedState.appearance) ? 'ribbontriever' : 'pixel',
       displayMode: ['alwaysOnTop', 'desktopOnly'].includes(parsedState.displayMode)
         ? parsedState.displayMode
         : DEFAULT_STATE.displayMode,
@@ -481,7 +480,7 @@ function normalizeStateForRenderer() {
   return {
     adopted: state.adopted, petName: state.petName, appearance: effectiveAppearance(), sunnyAvailable: Boolean(sunny),
     sunnyPhotoHost: sunny?.photoHost,
-    sunnyAppearanceLabel: sunny?.poseDirectory ? '리본트리버' : '실제 모습',
+    sunnyAppearanceLabel: '리본트리버',
     sunnyGreetFrames: sunny?.clips.greet.frames.length ?? 0, sunnyRestFrame: sunny?.asleep ?? 0,
     petSizePx, petBottom: groundInset(petSizePx, effectiveAppearance()) - petSizePx * 0.09,
     petVisible: state.petVisible,
@@ -506,7 +505,7 @@ function validName(value) {
 }
 
 function effectiveAppearance() {
-  return state.appearance === 'sunny' && sunny ? 'sunny' : 'pixel';
+  return state.appearance === 'ribbontriever' && sunny ? 'ribbontriever' : 'pixel';
 }
 
 function saveProfile(input) {
@@ -516,7 +515,7 @@ function saveProfile(input) {
     const hasText = typeof input?.name === 'string' && input.name.trim();
     return { ok: false, field: 'name', message: hasText ? '이름을 1~20자로 입력해 주세요.' : '강아지 이름을 입력해 주세요.' };
   }
-  if (appearance !== 'pixel' && !(appearance === 'sunny' && sunny)) return { ok: false, message: '실제 모습을 불러오려면 Bisqit 앱을 선택해 주세요.' };
+  if (appearance !== 'pixel' && !(appearance === 'ribbontriever' && sunny)) return { ok: false, message: '리본트리버 파일을 찾을 수 없어요.' };
   const previous = state;
   state = { ...state, petName: name, appearance, adopted: true };
   if (!previous.adopted) {
@@ -1296,7 +1295,7 @@ function scheduleWander() {
 }
 
 function planSunnyTravel(distance, room, rate, reach = false) {
-  if (effectiveAppearance() !== 'sunny' || !sunny?.gait) return null;
+  if (effectiveAppearance() !== 'ribbontriever' || !sunny?.gait) return null;
   const gait = buildGait(sunny.gait, { artWidth: getPetArtSize(), distance, room, seat: sunnySeat, rate, reach });
   if (gait) gait.startedAt = Date.now();
   return gait;
@@ -1315,7 +1314,7 @@ function startWander(avoid) {
   const currentBounds = petWindow.getBounds();
   const workArea = screen.getDisplayMatching(currentBounds).workArea;
   const support = perch?.current;
-  const native = effectiveAppearance() === 'sunny' && sunny?.gait;
+  const native = effectiveAppearance() === 'ribbontriever' && sunny?.gait;
   const artWidth = native ? getPetArtSize() : 0;
   const platformLimits = native ? walkingLimits(support, perch?.limits(), artWidth) : perch?.limits();
   const limits = petScreenLimits(currentBounds, workArea, true);
@@ -1555,7 +1554,7 @@ function getPetArtSize() {
 
 function getPetWindowSize() {
   const size = getPetArtSize();
-  const height = effectiveAppearance() === 'sunny' ? Math.ceil(size * 0.91 + groundInset(size, 'sunny') + 12) : size + 74;
+  const height = effectiveAppearance() === 'ribbontriever' ? Math.ceil(size * 0.91 + groundInset(size, 'ribbontriever') + 12) : size + 74;
   return { width: size + 66, height };
 }
 
@@ -1577,9 +1576,9 @@ function resizePetWindow() {
 // Transparent artboard margins may extend past a display. Keep the visible body inside.
 function petScreenLimits(bounds, workArea, walking = false) {
   const limits = movementBounds(workArea, bounds.width, bounds.height);
-  if (effectiveAppearance() !== 'sunny') return limits;
+  if (effectiveAppearance() !== 'ribbontriever') return limits;
   const size = bounds.width - 66;
-  const measured = bodyReport?.skin === 'sunny' && bodyReport.width === bounds.width && !walking;
+  const measured = bodyReport?.skin === 'ribbontriever' && bodyReport.width === bounds.width && !walking;
   const left = measured ? bodyReport.left : 30 + size * .12;
   const right = measured ? bodyReport.right : 30 + size * .88;
   limits.left = Math.ceil(workArea.x - left + 8);
@@ -1682,22 +1681,35 @@ function handleInteractionSample({ trusted, fileDrag, target }) {
     nativeFileDrag = fileDrag;
     sendToPet('pet:fileDrag', fileDrag);
   }
-  if (!trusted || !target || ![target.x, target.y, target.width, target.height].every(Number.isFinite)
-      || !state.typingAvoidance || !state.petVisible || presence.locked || presence.suspended) return;
-  typingZone = { target, until: Date.now() + 1600 };
-  if (dodgeWalking || !isUsableWindow(petWindow) || !petWindow.isVisible() || !bodyReport
-      || !canWanderNow({ allowCurrentWander: true, dodging: true })) return;
+  if (!trusted || !state.typingAvoidance || !state.petVisible || presence.locked || presence.suspended || target === null) {
+    typingZone = null;
+    return;
+  }
+  const now = Date.now();
+  if (target && [target.x, target.y, target.width, target.height].every(Number.isFinite)) {
+    typingZone = { target, until: now + 3000, pending: true };
+  }
+  // A brief greeting or sit-down can outlast the keypress. Reuse ordinary monitor
+  // ticks until the reaction finishes, the editor changes or this request expires.
+  if (!typingZone?.pending || now >= typingZone.until || dodgeWalking || !bodyReport
+      || !isUsableWindow(petWindow) || !petWindow.isVisible()) return;
   const bounds = petWindow.getContentBounds();
-  if (bodyReport.width !== bounds.width || !overlapsTyping(screenBody(bounds), target)) return;
+  if (bodyReport.width !== bounds.width) return;
+  if (!overlapsTyping(screenBody(bounds), typingZone.target) || companion?.busy || petDrag
+      || sendHomeTimer || ['held', 'file'].includes(rendererActivity)) {
+    typingZone.pending = false;
+    return;
+  }
+  if (!canWanderNow({ allowCurrentWander: true, dodging: true })) return;
   if (isWandering) stopWander({ notifyRenderer: true });
-  startWander(target);
+  startWander(typingZone.target);
 }
 
 function syncWindowTracking() {
   if (interactionMonitor) {
     interactionMonitor.typing = state.typingAvoidance;
     if (!quitting && state.adopted && state.petVisible && isUsableWindow(petWindow)
-        && !presence.suspended && !presence.locked && (state.typingAvoidance || effectiveAppearance() === 'sunny')
+        && !presence.suspended && !presence.locked && (state.typingAvoidance || effectiveAppearance() === 'ribbontriever')
         && process.env.COMTRIEVER_TEST_MODE !== '1') interactionMonitor.start();
     else if (interactionMonitor.timer) {
       interactionMonitor.stop();
@@ -1758,8 +1770,8 @@ app.on('second-instance', openSettingsWindow);
 function sunnyFrameForURL(source, walking = false, metadataOnly = false) {
   const url = new URL(source);
   if (!sunny || url.protocol !== 'retriever-art:') return null;
-  if (sunny.poseDirectory && url.hostname === sunny.photoHost) {
-    const pose = /^\/assets\/poses\/sunny\/((?:motion\/)?[a-z0-9-]+\.png)$/.exec(url.pathname);
+  if (url.hostname === sunny.photoHost) {
+    const pose = /^\/assets\/poses\/ribbontriever\/((?:motion\/)?[a-z0-9-]+\.png)$/.exec(url.pathname);
     if (pose) {
       if (metadataOnly) return sunnyPoseInfo(sunny, pose[1]);
       return fs.promises.readFile(path.join(sunny.poseDirectory, pose[1])).then(png => ({ png }));
@@ -1768,7 +1780,7 @@ function sunnyFrameForURL(source, walking = false, metadataOnly = false) {
   const match = /^\/([A-Za-z]+)\/(\d+)$/.exec(url.pathname);
   if (!match) return null;
   const forPet = url.hostname === sunny.photoHost;
-  if (!forPet && url.hostname !== 'sunny') return null;
+  if (!forPet && url.hostname !== 'ribbontriever') return null;
   const body = url.searchParams.get('body');
   return packedFrame(sunny, match[1], Number(match[2]), body === null ? undefined : Number(body), forPet && walking);
 }
@@ -1776,7 +1788,7 @@ function sunnyFrameForURL(source, walking = false, metadataOnly = false) {
 app.whenReady().then(() => {
   if (!hasInstanceLock) return;
   app.setName('Comtriever');
-  sunnyCachePath = path.join(app.getPath('userData'), 'retrievers', 'sunny.pack');
+  const sunnyCachePath = path.join(app.getPath('userData'), 'retrievers', 'ribbontriever.pack');
   sunny = loadSunny(sunnyCachePath);
   protocol.handle('retriever-art', async (request) => {
     try {
@@ -1800,7 +1812,7 @@ app.whenReady().then(() => {
     pet: () => petWindow, state: () => state,
     petSize: getPetArtSize,
     appearance: effectiveAppearance,
-    createChaseGait: () => effectiveAppearance() === 'sunny' ? createChaseGait(sunny?.gait, getPetArtSize()) : null,
+    createChaseGait: () => effectiveAppearance() === 'ribbontriever' ? createChaseGait(sunny?.gait, getPetArtSize()) : null,
     blocked: () => Boolean(petDrag || ['file', 'held'].includes(rendererActivity) || presence.locked || presence.suspended),
     interrupt: stopPetMotionForInteraction, resume: scheduleWander,
     move: movePetWindow, send: sendToPet, save: saveState, broadcast: broadcastState,
@@ -1862,7 +1874,7 @@ app.on('window-all-closed', () => {
 
 ipcMain.handle('state:get', () => normalizeStateForRenderer());
 ipcMain.handle('assets:getRetrieverManifest', (_event, skin) =>
-  (skin ?? effectiveAppearance()) === 'sunny' && sunny ? sunnyManifest(sunny) : pixelManifest());
+  (skin ?? effectiveAppearance()) === 'ribbontriever' && sunny ? sunnyManifest(sunny) : pixelManifest());
 ipcMain.handle('assets:getFrameInfo', async (event, source, walking) => {
   if (event.sender !== petWindow?.webContents || typeof source !== 'string') return null;
   if (!source.startsWith('retriever-art:')) return packagedFrame(source);
@@ -1871,17 +1883,6 @@ ipcMain.handle('assets:getFrameInfo', async (event, source, walking) => {
   return frame && { geometry: frame.geometry, mask: frame.mask };
 });
 ipcMain.handle('profile:save', (event, input) => event.sender === settingsWindow?.webContents && saveProfile(input));
-ipcMain.handle('profile:importSunny', async (event) => {
-  if (event.sender !== settingsWindow?.webContents) return { ok: false };
-  const result = await dialog.showOpenDialog(settingsWindow, { title: 'Bisqit 앱 선택', properties: ['openFile'], filters: [{ name: 'Mac 앱', extensions: ['app'] }] });
-  if (result.canceled) return { canceled: true };
-  try {
-    sunny = importSunny(result.filePaths[0], sunnyCachePath);
-    resizePetWindow();
-    broadcastState();
-    return { ok: true };
-  } catch { return { ok: false, message: '선택한 앱에서 실제 모습을 찾지 못했어요. Bisqit 앱을 선택해 주세요.' }; }
-});
 ipcMain.handle('fileDrop:inspect', (_event, paths) => inspectDroppedItems(paths));
 ipcMain.handle('fileDrop:open', (_event, itemPath) => openDroppedItem(itemPath));
 ipcMain.handle('fileDrop:copyPaths', (_event, paths) => copyDroppedItemPaths(paths));

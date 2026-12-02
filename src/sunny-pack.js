@@ -1,7 +1,6 @@
 // Bisqit stores each cropped RGB frame and its grayscale matte in one JPEG.
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
 const { crc32, deflate, inflate } = require('node:zlib');
 const { promisify } = require('node:util');
 const { createHash } = require('node:crypto');
@@ -12,39 +11,32 @@ const { readGait } = require('./sunny-gait');
 const { measureFrame } = require('./frame-geometry');
 const { encodeMask } = require('./frame-mask');
 const { cachedPhoto } = require('./sunny-frame-cache');
-const { packagedFrame } = require('./packaged-frame');
 
 const MOTION_CLIPS = ['walk', 'rise', 'sitDown', 'sit', 'lieDown', 'jump', 'greet'];
 const CLIPS = [...MOTION_CLIPS, 'trot'];
-const COMPACT_PACK = path.join(__dirname, '../local-assets/sunny-motion.pack');
-const ribbonPack = path.join(__dirname, '../local-assets/ribbontriever/sunny.pack');
-const DEVELOPMENT_PACK = fs.existsSync(ribbonPack) ? ribbonPack : COMPACT_PACK;
+const DEVELOPMENT_PACK = path.join(__dirname, '../local-assets/ribbontriever/ribbontriever.pack');
 const WANDER_CLIPS = new Set(['sit', 'rise', 'walk', 'walkJoin', 'sitDown']);
 const EDGE = 840;
 const FRAME_CACHE_SIZE = 48;
 const PACK_LIMIT = 64 * 1024 * 1024;
-// These in-betweens are registered to the crop and paws in this particular recording.
-const SETTLE_PACKS = new Set([
-  '1e38d0cc799ae13e123fe77a564967d072432242f7bdd651e39f4fb614634a80', // Original recording.
-  '6d2061cc2fa7c5b84aad875330114fb6eabd788da6aac899d45d4527b36a7715', // Same seven motions, compacted.
-]);
 const SETTLE_FRAMES = new Set([4, 7, 10]);
 
 function readSunny(file, cachePath = file) {
-  if (fs.statSync(file).size > PACK_LIMIT) throw Error('써니 파일이 너무 큽니다.');
+  if (fs.statSync(file).size > PACK_LIMIT) throw Error('리본트리버 파일이 너무 큽니다.');
   const bytes = fs.readFileSync(file);
   const headerLength = bytes.readUInt32LE(0);
-  if (headerLength > 1024 * 1024 || headerLength + 4 >= bytes.length) throw Error('잘못된 써니 헤더');
+  if (headerLength > 1024 * 1024 || headerLength + 4 >= bytes.length) throw Error('잘못된 리본트리버 헤더');
   const base = headerLength + 4;
   const header = JSON.parse(bytes.toString('utf8', 4, base));
-  if (header.width !== 840 || header.height !== 780) throw Error('지원하지 않는 써니 프레임 크기');
+  if (header.width !== 840 || header.height !== 780) throw Error('지원하지 않는 리본트리버 프레임 크기');
   // The compact pack omits the unused trot alias. Keep its URL working.
   header.clips.trot ??= header.clips.walk;
-  const poseDirectory = header.design === 'ribbontriever-v1' ? path.join(path.dirname(file), 'poses') : null;
+  if (header.design !== 'ribbontriever-v1' || !header.poseGeometry) throw Error('리본트리버 팩을 확인해 주세요.');
+  const poseDirectory = path.join(path.dirname(file), 'poses');
   let joinFile, joinSize;
   if (header.clips.walkJoin) {
     const name = header.clips.walkJoin.file;
-    if (!poseDirectory || !/^walk-joins-[0-9a-f]{32}\.pack$/.test(name)) throw Error('잘못된 걷기 전환 파일');
+    if (!/^walk-joins-[0-9a-f]{32}\.pack$/.test(name)) throw Error('잘못된 걷기 전환 파일');
     joinFile = path.join(poseDirectory, name);
     joinSize = fs.statSync(joinFile).size;
     if (joinSize > PACK_LIMIT) throw Error('걷기 전환 파일이 너무 큽니다.');
@@ -53,16 +45,16 @@ function readSunny(file, cachePath = file) {
   for (const name of clipNames) {
     const { frames, crop, maskAt } = header.clips[name];
     if (!Array.isArray(crop) || crop.length !== 4 || !crop.every(Number.isInteger) ||
-        !Array.isArray(frames) || !frames.length || frames.length > 2000) throw Error('잘못된 써니 클립');
+        !Array.isArray(frames) || !frames.length || frames.length > 2000) throw Error('잘못된 리본트리버 클립');
     const [x, y, w, h] = crop;
     if (x < 0 || y < 0 || w < 1 || h < 1 || x + w > header.width || y + h > header.height ||
-        !Number.isInteger(maskAt) || maskAt < h || maskAt > header.height + 32) throw Error('잘못된 써니 마스크');
+        !Number.isInteger(maskAt) || maskAt < h || maskAt > header.height + 32) throw Error('잘못된 리본트리버 마스크');
     for (const [offset, size] of frames) {
       const length = name === 'walkJoin' ? joinSize : bytes.length - base;
       if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(size) || offset < 0 || size < 8 ||
-          offset + size > length) throw Error('손상된 써니 프레임');
+          offset + size > length) throw Error('손상된 리본트리버 프레임');
       if (name !== 'walkJoin' && (bytes.readUInt16BE(base + offset) !== 0xffd8 ||
-          bytes.readUInt16BE(base + offset + size - 2) !== 0xffd9)) throw Error('손상된 써니 프레임');
+          bytes.readUInt16BE(base + offset + size - 2) !== 0xffd9)) throw Error('손상된 리본트리버 프레임');
     }
   }
   const seated = header.photo?.seated ?? header.clips.sit.box?.[3] ?? 79.67;
@@ -70,60 +62,37 @@ function readSunny(file, cachePath = file) {
   const asleep = header.photo?.asleep ?? header.clips.lieDown.frames.length - 1;
   if (!Number.isFinite(seated) || seated <= 0 || seated > header.height / 6 ||
       !Number.isInteger(rest) || !header.clips.sit.frames[rest] ||
-      !Number.isInteger(asleep) || !header.clips.lieDown.frames[asleep]) throw Error('잘못된 써니 휴식 자세');
+      !Number.isInteger(asleep) || !header.clips.lieDown.frames[asleep]) throw Error('잘못된 리본트리버 휴식 자세');
   const fingerprint = createHash('sha256').update(bytes).digest();
-  if (poseDirectory && !fs.existsSync(path.join(poseDirectory, 'motion', 'settle-step-4.png'))) throw Error('리본트리버 자세 파일을 찾지 못했습니다.');
-  const hasSettleFrames = Boolean(poseDirectory) || SETTLE_PACKS.has(fingerprint.toString('hex'));
+  if (!fs.existsSync(path.join(poseDirectory, 'motion', 'settle-step-4.png'))) throw Error('리본트리버 자세 파일을 찾지 못했습니다.');
   return { bytes, base, clips: header.clips, joinFile, seated, rest, asleep, gait: readGait(header.photo, header.clips), cache: new Map(),
-    fingerprint, hasSettleFrames, poseDirectory, poseGeometry: poseDirectory ? header.poseGeometry : null, photoHost: 'photo.' + fingerprint.toString('hex').slice(0, 32) + (hasSettleFrames ? '.settle1' : ''),
+    fingerprint, hasSettleFrames: true, poseDirectory, poseGeometry: header.poseGeometry, photoHost: 'photo.' + fingerprint.toString('hex').slice(0, 32),
     frameDirectory: cachePath + '.frames-v1' };
 }
 
 async function sunnyPoseInfo(pack, name) {
   const entry = pack.poseGeometry?.[name];
-  if (!entry) return packagedFrame('./assets/poses/sunny/' + name);
+  if (!entry) throw Error('리본트리버 클릭 영역을 찾을 수 없습니다.');
   const compressed = await fs.promises.readFile(path.join(pack.poseDirectory, name + '.mask'));
   const bytes = await unpackMask(compressed);
   const runs = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
   return { geometry: entry.geometry, mask: { x: 0, y: 0, width: entry.width, height: entry.height, runs } };
 }
 
-function installedPack(bundle) {
-  return path.join(bundle, 'Contents', 'Resources', 'Dogs', 'sunny.pack');
-}
-
-function importSunny(bundle, cachePath) {
-  const pack = readSunny(installedPack(bundle), cachePath);
-  // Decode a frame before replacing a previously usable local copy.
-  decodePhoto(pack, pack.clips.sit, pack.clips.sit.frames[0]);
-  fs.mkdirSync(path.dirname(cachePath), { recursive: true });
-  fs.writeFileSync(cachePath + '.tmp', pack.bytes);
-  fs.renameSync(cachePath + '.tmp', cachePath);
-  return pack;
-}
-
-function loadSunny(cachePath, bundles = ['/Applications/Bisqit.app', path.join(os.homedir(), 'Applications', 'Bisqit.app')],
-  bundledFile = app?.isPackaged ? path.join(process.resourcesPath, 'retrievers', 'sunny.pack') : DEVELOPMENT_PACK) {
-  const sources = bundledFile === DEVELOPMENT_PACK ? [bundledFile, COMPACT_PACK, cachePath] : [bundledFile, cachePath];
-  for (const file of sources) {
-    if (!file) continue;
-    try {
-      const pack = readSunny(file, cachePath);
-      decodePhoto(pack, pack.clips.sit, pack.clips.sit.frames[0]);
-      return pack;
-    } catch { /* Try the next source if this copy is missing or damaged. */ }
-  }
-  for (const bundle of bundles) {
-    try { return importSunny(bundle, cachePath); } catch { /* Optional skin. */ }
-  }
-  return null;
+function loadSunny(cachePath, bundledFile = app?.isPackaged
+  ? path.join(process.resourcesPath, 'retrievers', 'ribbontriever.pack') : DEVELOPMENT_PACK) {
+  try {
+    const pack = readSunny(bundledFile, cachePath);
+    decodePhoto(pack, pack.clips.sit, pack.clips.sit.frames[0]);
+    return pack;
+  } catch { return null; }
 }
 
 function decodePhoto(pack, clip, [offset, length], extraBytes) {
   const image = nativeImage.createFromBuffer(extraBytes ?? pack.bytes.subarray(pack.base + offset, pack.base + offset + length));
   const [, , width, height] = clip.crop;
   if (image.isEmpty() || image.getSize().width !== width || image.getSize().height !== clip.maskAt + height) {
-    throw Error('손상된 써니 이미지');
+    throw Error('손상된 리본트리버 이미지');
   }
   return image.toBitmap();
 }
@@ -163,9 +132,8 @@ function keepSeatedPose(moving, base, clip, top) {
 }
 
 async function settleFrame(pack, clip, index, cropped) {
-  const source = './assets/poses/sunny/motion/settle-step-' + index + '.png';
-  const file = pack.poseDirectory ? path.join(pack.poseDirectory, 'motion', 'settle-step-' + index + '.png') : path.join(__dirname, source);
-  const [png, info] = await Promise.all([fs.promises.readFile(file), packagedFrame(source)]);
+  const name = 'motion/settle-step-' + index + '.png';
+  const [png, info] = await Promise.all([fs.promises.readFile(path.join(pack.poseDirectory, name)), sunnyPoseInfo(pack, name)]);
   const [x, y, width, height] = clip.crop;
   // Baked PNGs and their masks use the full artboard. Decode only the occupied
   // rectangle for the walking canvas, just like the neighboring recorded frames.
@@ -262,4 +230,4 @@ function packedFrame(pack, name, index, bodyIndex, forPet = false) {
   return pack.cache.get(key);
 }
 
-module.exports = { sunnyPoseInfo, MOTION_CLIPS, COMPACT_PACK, DEVELOPMENT_PACK, loadSunny, importSunny, packedFrame };
+module.exports = { sunnyPoseInfo, MOTION_CLIPS, DEVELOPMENT_PACK, loadSunny, packedFrame };

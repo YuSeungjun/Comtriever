@@ -38,7 +38,7 @@ app.whenReady().then(async () => {
     const base = { x: area.x + 120, y: area.y + 180 };
     const floorY = area.y + area.height - pet.getBounds().height;
     await run('window.flightEvents = []; window.comtriever.onFlight(event => window.flightEvents.push(event)); void 0');
-    const sunny = process.env.COMTRIEVER_TEST_SKIN === 'sunny';
+    const sunny = process.env.COMTRIEVER_TEST_SKIN === 'ribbontriever';
     if (sunny) {
       pet.webContents.setBackgroundThrottling(false);
       await run(`window.touchdown = []; const originalPresent = animator.onPresent;

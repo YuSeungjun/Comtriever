@@ -26,10 +26,10 @@ function renderState(state) {
   welcomeCard.dataset.resting = String(resting);
   welcomeGreeting.textContent = resting ? '나 잠시' : '오늘도';
   welcomeMessage.textContent = resting ? '쉬고 있어' : '네 곁에 있을게';
-  const photo = state.appearance === 'sunny';
-  const sitting = photo ? 'retriever-art://sunny/sit/0' : './assets/retriever/retriever-idle-1.png';
+  const photo = state.appearance === 'ribbontriever';
+  const sitting = photo ? 'retriever-art://ribbontriever/sit/0' : './assets/retriever/retriever-idle-1.png';
   const portrait = resting
-    ? (photo ? 'retriever-art://sunny/lieDown/' + state.sunnyRestFrame : './assets/retriever/retriever-sleep-1.png')
+    ? (photo ? 'retriever-art://ribbontriever/lieDown/' + state.sunnyRestFrame : './assets/retriever/retriever-sleep-1.png')
     : sitting;
   for (const img of modePets) {
     img.dataset.skin = state.appearance;

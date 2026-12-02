@@ -31,7 +31,7 @@ npm run dist
 
 Apple Silicon과 Intel Mac 공용 `dist/comtrierver.dmg`를 생성합니다. 기본 배포 명령은 ad-hoc 서명을 사용하며 Apple Developer ID 서명·공증을 하지 않습니다.
 
-일반 DMG에는 도트 그림과 리본트리버가 함께 들어갑니다. 다른 사진 팩으로 개인용 DMG를 만들려면 `COMTRIEVER_SUNNY_PACK=/path/to/sunny.pack npm run dist:personal`을 실행하세요. 결과물은 `dist/personal/`에 저장됩니다.
+일반 DMG에는 도트 그림과 리본트리버가 함께 들어갑니다. 별도로 편집한 리본트리버 팩과 그 옆의 `poses/`로 개인용 DMG를 만들려면 `COMTRIEVER_RIBBON_PACK=/path/to/ribbontriever.pack npm run dist:personal`을 실행하세요. 결과물은 `dist/personal/`에 저장됩니다.
 
 정식 서명 배포는 Developer ID Application 인증서와 공증 환경을 준비한 뒤 실행합니다.
 
@@ -78,11 +78,13 @@ npm run icons:prepare
 
 소개 장면은 앱의 원래 캐릭터 이미지와 애니메이션 코드로 렌더링했습니다. 설정 화면은 사용자 데이터와 분리한 예시 저장 데이터로 실제 앱을 실행해 캡처했습니다. 자세한 원본과 갱신 방법은 [소개 이미지 설명](images/README.md)을 참고하세요.
 
-### 픽셀과 써니의 추가 프레임
+macOS에서 실제 입력자리 비켜주기를 확인하려면 `npm run test:typing:native`를 실행하세요. 손쉬운 사용 권한이 있는 환경에서 테스트용 AppKit 입력창과 Chromium 편집기를 잠시 활성화하고, 두 외형 모두 커서에서 벗어나며 입력창의 포커스가 유지되는지 검사합니다.
 
-기본 픽셀 프레임은 `src/assets/retriever/`, 새로 제작한 투명 PNG는 `src/assets/poses/pixel/`과 `src/assets/poses/sunny/`에 있습니다. `src/retriever-art.js`가 행동별 프레임을 연결합니다.
+### 픽셀과 리본트리버의 추가 프레임
 
-리본트리버의 사진 합성을 다시 만들 때는 `node scripts/extract-sunny-motions.cjs /path/to/sunny.pack`으로 편집용 촬영 팩을 준비한 뒤 `npx electron scripts/prepare-ribbon.cjs`를 실행하세요. 합성에는 ImageMagick의 `magick`과 `jpegtran`이 필요합니다.
+픽셀 프레임은 `src/assets/retriever/`와 `src/assets/poses/pixel/`에 있습니다. 리본트리버는 `local-assets/ribbontriever/`의 팩과 `poses/`의 완성 PNG를 사용합니다. `npm run assets:geometry`는 이 PNG에서 클릭 마스크와 화면 배치용 윤곽을 다시 만듭니다. `src/retriever-art.js`가 행동별 프레임을 연결합니다.
+
+사진 합성 자체를 다시 할 때는 리본을 달기 전 PNG를 `local-assets/ribbon-source/poses/`에 두고 `node scripts/extract-sunny-motions.cjs /path/to/sunny.pack`으로 편집용 촬영 팩을 준비한 뒤 `npx electron scripts/prepare-ribbon.cjs`를 실행하세요. 합성에는 ImageMagick의 `magick`과 `jpegtran`이 필요합니다.
 
 <details>
 <summary>추가 프레임 제작에 사용한 내장 ImageGen 프롬프트</summary>
@@ -105,7 +107,7 @@ Four by four transparent PNG production sprite sheet, 16 isolated photorealistic
 
 **써니의 쓰다듬기와 착지**
 
-`src/assets/poses/sunny/motion/`의 PNG 48장은 원본 앉기, 안긴 자세, 걷기 사진을 참고해 내장 ImageGen으로 제작했습니다. 각 시트의 투명 프레임을 840×840 화면에 맞춰 분리했습니다. 쓰다듬기와 일반 착지의 마지막 프레임은 가져온 팩의 기본 앉기 사진입니다.
+`local-assets/ribbon-source/poses/motion/`의 PNG 48장은 원본 앉기, 안긴 자세, 걷기 사진을 참고해 내장 ImageGen으로 제작했습니다. 각 시트의 투명 프레임을 840×840 화면에 맞춰 분리했습니다. 쓰다듬기와 일반 착지의 마지막 프레임은 가져온 팩의 기본 앉기 사진입니다.
 
 **앉아서 웃는 표정과 좌우로 고개 갸웃하기**
 

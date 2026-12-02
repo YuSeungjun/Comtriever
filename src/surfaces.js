@@ -34,12 +34,12 @@ function exposedSurfaces(windows, workAreas) {
 
 function groundInset(petSize, appearance) {
   // Reserve one button row and a gap below Sunny's lowest seated paw at 775/840.
-  return appearance === 'sunny' ? 32 + Math.ceil(petSize * (775 / 840 - 0.91)) : 14 + petSize * 0.09;
+  return appearance === 'ribbontriever' ? 32 + Math.ceil(petSize * (775 / 840 - 0.91)) : 14 + petSize * 0.09;
 }
 
 function footGeometry(bounds, petSize, appearance = 'pixel') {
   // Grounded sprites share the idle artwork's 91% baseline.
-  const span = appearance === 'sunny' ? [0.32, 0.71] : [0.3, 0.75];
+  const span = appearance === 'ribbontriever' ? [0.32, 0.71] : [0.3, 0.75];
   return { left: 30 + petSize * span[0], right: 30 + petSize * span[1], y: bounds.height - groundInset(petSize, appearance) };
 }
 

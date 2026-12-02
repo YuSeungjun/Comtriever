@@ -205,7 +205,7 @@ class CompanionController {
   setBallMuzzle(catchId, point, sender) {
     const session = this.play;
     const pet = this.host.pet();
-    if (!pet || pet.isDestroyed() || pet.webContents !== sender || this.host.appearance() !== 'sunny'
+    if (!pet || pet.isDestroyed() || pet.webContents !== sender || this.host.appearance() !== 'ribbontriever'
         || session?.kind !== 'ball' || session.stage !== 'waiting' || session.catchId !== catchId
         || !point || ![point.x, point.y].every((n) => Number.isFinite(n) && n >= 0 && n <= 1)) return;
     session.muzzle = { x: point.x, y: point.y };
@@ -214,7 +214,7 @@ class CompanionController {
   }
 
   positionCarriedBall(session, pet) {
-    if (this.host.appearance() === 'sunny') {
+    if (this.host.appearance() === 'ribbontriever') {
       // Attach on the very frame the seated pose appears.
       if (!session.muzzle) return;
       const b = pet.getContentBounds();
@@ -263,13 +263,13 @@ class CompanionController {
       // An edge placement may leave the transparent margin outside the display.
       // Preserve that starting point on release while allowing travel back into view.
       let flightLimits = limits;
-      if (appearance === 'sunny') {
+      if (appearance === 'ribbontriever') {
         flightLimits = pickupBounds(limits, bounds.width, size);
         flightLimits.left = Math.min(flightLimits.left, bounds.x);
         flightLimits.right = Math.max(flightLimits.right, bounds.x);
       }
       const contact = { surfaces: this.play || this.flight.toFloor ? [] : this.host.surfaces(),
-        foot: footGeometry(bounds, size, appearance), plantFeet: appearance === 'sunny' };
+        foot: footGeometry(bounds, size, appearance), plantFeet: appearance === 'ribbontriever' };
       // Use the same collision geometry for the visual preparation and the actual landing,
       // including a window ledge that catches the descending paws before the desktop.
       if (contact.plantFeet && !this.flight.bracing && this.flight.vy >= 0
@@ -329,7 +329,7 @@ class CompanionController {
     const centerX = session.body.x + TOY_SIZE / 2;
     const centerDistance = centerX - (bounds.x + 30 + size * 0.5);
     const facing = centerDistance >= 0 ? 1 : -1;
-    const sunnyBall = appearance === 'sunny' && session.kind === 'ball';
+    const sunnyBall = appearance === 'ribbontriever' && session.kind === 'ball';
     const contactX = sunnyBall ? sunnyCatchX : 0.5;
     const contact = facing > 0 ? contactX : 1 - contactX;
     const target = centerX - 30 - size * contact;
@@ -339,7 +339,7 @@ class CompanionController {
     const moving = Math.abs(dx) > 5;
     let withinPickupHeight = session.body.y > bounds.y + bounds.height * 0.55;
     if (sunnyBall) {
-      const pawY = bounds.y + bounds.height - groundInset(size, 'sunny');
+      const pawY = bounds.y + bounds.height - groundInset(size, 'ribbontriever');
       withinPickupHeight = Math.abs(session.body.y + TOY_SIZE / 2 - pawY) <= 18;
     }
     if (!moving && Math.abs(centerDistance) <= size * 0.65

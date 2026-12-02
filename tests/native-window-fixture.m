@@ -49,6 +49,28 @@ int main() {
           } else if ([action isEqual:@"minimize"]) [window miniaturize:nil];
           else if ([action isEqual:@"show"]) { [window deminiaturize:nil]; [window orderFrontRegardless]; }
           else if ([action isEqual:@"focus"]) { [NSApp activateIgnoringOtherApps:YES]; [window makeKeyAndOrderFront:nil]; }
+          else if ([action isEqual:@"editor"]) {
+            NSRect bounds = NSMakeRect([command[@"x"] doubleValue] - 18,
+              NSScreen.screens.firstObject.frame.size.height - [command[@"y"] doubleValue] - 36, 260, 70);
+            [window setFrame:[window frameRectForContentRect:bounds] display:YES];
+            NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(12, 23, 230, 24)];
+            field.stringValue = @"QA";
+            [window.contentView addSubview:field];
+            [NSApp activateIgnoringOtherApps:YES];
+            [window makeKeyAndOrderFront:nil];
+            [window makeFirstResponder:field];
+          }
+          else if ([action isEqual:@"caret-key"]) {
+            pid_t pid = [command[@"pid"] intValue];
+            if ((pid == getpid() || pid == getppid()) && NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == pid) {
+              // A cursor key in the dedicated test editor never enters or submits text.
+              for (int down = 1; down >= 0; down--) {
+                CGEventRef key = CGEventCreateKeyboardEvent(NULL, 124, down);
+                CGEventPost(kCGHIDEventTap, key);
+                CFRelease(key);
+              }
+            }
+          }
           else if ([action isEqual:@"move-pointer"]) {
             CGEventRef move = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved,
               CGPointMake([command[@"x"] doubleValue], [command[@"y"] doubleValue]), kCGMouseButtonLeft);

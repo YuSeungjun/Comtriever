@@ -1,10 +1,9 @@
 // Run twice with one isolated directory to exercise migration and real restarts.
-const { app, BrowserWindow, dialog } = require('electron');
+const { app, BrowserWindow } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { DEVELOPMENT_PACK } = require('../src/sunny-pack');
 const directory = process.env.COMTRIEVER_ADOPTION_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'comtriever-adoption-'));
 const restore = process.env.COMTRIEVER_ADOPTION_RESTORE === '1';
 const withoutSource = process.env.COMTRIEVER_ADOPTION_EMPTY === '1';
@@ -13,10 +12,16 @@ process.env.COMTRIEVER_TEST_MODE = '1';
 if (!restore && !withoutSource) fs.writeFileSync(path.join(directory, 'state.json'), JSON.stringify({
   petPosition: { x: 89, y: 33 }, progress: { xp: 87 }, reminders: [{ id: 'old' }], petSize: 'large',
 }));
-if (withoutSource || restore) {
+if (withoutSource) {
   const source = require('../src/sunny-pack');
   const load = source.loadSunny;
-  source.loadSunny = cache => load(cache, [], withoutSource ? null : DEVELOPMENT_PACK);
+  source.loadSunny = cache => load(cache, null);
+}
+if (restore) {
+  const file = path.join(directory, 'state.json');
+  const saved = JSON.parse(fs.readFileSync(file));
+  saved.appearance = 'sunny';
+  fs.writeFileSync(file, JSON.stringify(saved));
 }
 require('../src/main');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -36,12 +41,7 @@ app.whenReady().then(async () => {
     const state = await ui('window.comtriever.getState()');
     if (withoutSource) {
       assert.equal(state.sunnyAvailable, false);
-      assert.equal(await ui('skinChoices[1].disabled && skinChoices[0].checked && importSunny.checkVisibility()'), true);
-      dialog.showOpenDialog = async () => ({ canceled: true });
-      assert.equal(await ui('window.comtriever.importSunny().then(result => result.canceled)'), true);
-      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] });
-      await ui('importSunny.click()');
-      await waitFor(() => ui('profileFeedback.textContent.includes("Bisqit 앱을 선택해 주세요")'), 'import error in the profile');
+      assert.equal(await ui('skinChoices[1].disabled && skinChoices[0].checked'), true);
       find('settings').close();
       await waitFor(() => !find('settings'), 'closed before adoption');
       app.emit('activate');
@@ -53,8 +53,8 @@ app.whenReady().then(async () => {
       assert.equal(state.petSize, 'small'); assert.equal(state.reminders.length, 1);
       assert.equal(await ui('profilePanel.hidden'), true);
       await waitFor(() => find('pet')?.isVisible(), 'saved profile shows the desktop dog on restart');
-      const cached = fs.existsSync(path.join(directory, 'retrievers', 'sunny.pack'));
-      assert.equal(state.sunnyAvailable, cached || fs.existsSync(DEVELOPMENT_PACK), 'local artwork survives removal of Bisqit');
+      assert.equal(state.appearance, 'ribbontriever');
+      assert.equal(JSON.parse(fs.readFileSync(path.join(directory, 'state.json'))).appearance, 'ribbontriever');
     } else {
       assert.equal(state.adopted, false); assert.equal(state.petSize, 'medium');
       assert.equal(state.bond.xp, 0); assert.deepEqual(state.reminders, []);
@@ -64,7 +64,7 @@ app.whenReady().then(async () => {
       assert.equal(await ui('dogNameInput.placeholder'), '이름을 지어주세요');
       assert.equal(await ui('nameError.textContent'), '');
       assert.deepEqual(await ui('skinChoices.map(input => input.labels[0].querySelector(".skin-label").firstChild.textContent)'), ['도트 그림', state.sunnyAppearanceLabel]);
-      const photoAvailable = fs.existsSync(path.join(directory, 'retrievers', 'sunny.pack')) || (!withoutSource && fs.existsSync(DEVELOPMENT_PACK));
+      const photoAvailable = !withoutSource;
       assert.equal(state.sunnyAvailable, photoAvailable);
       await ui('saveProfileButton.click()');
       await waitFor(() => ui('nameError.textContent === "강아지 이름을 입력해 주세요."'), 'inline error for empty name');
@@ -87,7 +87,7 @@ app.whenReady().then(async () => {
       await ui('dogNameInput.value = "누리🐶"; dogNameInput.dispatchEvent(new Event("input")); skinChoices[0].click()');
       assert.ok(await ui('!nameError.textContent && !dogNameInput.hasAttribute("aria-invalid")'));
       if (photoAvailable) {
-        assert.ok(await ui('document.querySelector("#importHelp").hidden && !skinChoices[1].disabled'), 'real appearance is ready without importing');
+        assert.ok(await ui('!skinChoices[1].disabled'), 'real appearance is ready without importing');
         await ui('skinChoices[1].click()');
         assert.equal(await ui('dogNameInput.value'), '누리🐶');
         await waitFor(() => ui('sunnyPreview.complete && sunnyPreview.naturalWidth > 0'), 'photographic preview');
@@ -98,7 +98,7 @@ app.whenReady().then(async () => {
       await waitFor(() => find('pet'), 'adoption creates pet');
       const pet = source => find('pet').webContents.executeJavaScript(source);
       await waitFor(() => pet('typeof animator !== "undefined" && !!animator?.image?.naturalWidth').catch(() => false), 'pet art decoded');
-      const selected = photoAvailable ? 'sunny' : 'pixel';
+      const selected = photoAvailable ? 'ribbontriever' : 'pixel';
       assert.equal(await ui('profileSummary.textContent'), '누리🐶 · ' + (photoAvailable ? state.sunnyAppearanceLabel : '도트 그림'));
       await waitFor(() => ui(`[...modePets].every(img => img.dataset.skin === "${selected}" && img.complete && img.naturalWidth > 0)`), 'both display modes show the selected dog');
       for (const [width, height] of [[360, 580], [480, 820]]) {

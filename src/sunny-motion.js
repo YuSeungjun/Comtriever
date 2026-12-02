@@ -121,7 +121,7 @@ class SunnyMotion {
   }
 
   static source(shot) {
-    return 'retriever-art://sunny/' + shot.clip + '/' + shot.index;
+    return 'retriever-art://ribbontriever/' + shot.clip + '/' + shot.index;
   }
 
   // Clicks and interrupted gestures traverse the pose graph independently of a
@@ -146,7 +146,7 @@ class SunnyMotion {
   }
 
   static imageSource(shot) {
-    return shot.join === undefined ? SunnyMotion.source(shot) : 'retriever-art://sunny/walkJoin/' + shot.join;
+    return shot.join === undefined ? SunnyMotion.source(shot) : 'retriever-art://ribbontriever/walkJoin/' + shot.join;
   }
 
   static slotAt(frames, elapsed) {

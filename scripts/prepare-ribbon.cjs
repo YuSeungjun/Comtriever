@@ -1,13 +1,12 @@
 // Local artwork build. The player receives ordinary, finished frames.
-const { app, BrowserWindow, nativeImage } = require('electron');
+const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { deflateSync, inflateSync } = require('node:zlib');
-const { measureFrame } = require('../src/frame-geometry');
-const { encodeMask } = require('../src/frame-mask');
+const { inflateSync } = require('node:zlib');
+const { setupGeometry, writeRibbonGeometry } = require('./frame-artwork.cjs');
 const { transitionExposure } = require('./ribbon-transition-art.cjs');
 const { poseTexture, drawPoseBow } = require('./ribbon-pose-art.cjs');
 const { drawWalkBow, renderWalkJoin } = require('./ribbon-walk-art.cjs');
@@ -217,7 +216,7 @@ async function build() {
   fs.writeFileSync(path.join(stage, 'poses', joins.file), joinBytes);
   header.clips.walkJoin = joins;
   const poseHash = createHash('sha256');
-  const photoDirectory = path.join(root, 'src/assets/poses/sunny');
+  const photoDirectory = path.join(local, 'ribbon-source/poses');
   const tracks = JSON.parse(fs.readFileSync(path.join(design, 'transition-motion.json')));
   await run('window.transitionExposure=' + transitionExposure.toString() + ';void 0');
   const rebuilt = new Map();
@@ -277,14 +276,7 @@ async function build() {
     const pose = Buffer.concat(pngChunks);
     fs.writeFileSync(file, pose);
     if (rebuilt.has(name)) {
-      const img = nativeImage.createFromBuffer(pose);
-      const { width, height } = img.getSize();
-      const pixels = img.toBitmap();
-      const alpha = (x, y) => pixels[(y * width + x) * 4 + 3];
-      const geometry = measureFrame(width, height, alpha);
-      const runs = encodeMask(width, height, alpha);
-      fs.writeFileSync(file+'.mask', deflateSync(Buffer.from(runs.buffer)));
-      header.poseGeometry[name+'.png'] = { geometry, width, height };
+      header.poseGeometry[name+'.png'] = { layoutWidth: pose.readUInt32BE(16) };
     }
     poseHash.update(name).update('\0').update(pose);
   }
@@ -294,7 +286,9 @@ async function build() {
   const json = Buffer.from(JSON.stringify(header));
   const prefix = Buffer.alloc(4);
   prefix.writeUInt32LE(json.length);
-  fs.writeFileSync(path.join(stage, 'sunny.pack'), Buffer.concat([prefix, json, ...chunks]));
+  fs.writeFileSync(path.join(stage, 'ribbontriever.pack'), Buffer.concat([prefix, json, ...chunks]));
+  await setupGeometry(win);
+  await writeRibbonGeometry(win, stage);
   const backup = stage+'-previous';
   if (fs.existsSync(destination)) fs.renameSync(destination,backup);
   try { fs.renameSync(stage,destination); }

@@ -57,7 +57,7 @@ class SunnyWalkFrames {
     if (this.frames.size >= 16) this.remove(this.frames.keys().next().value);
     frame = { source };
     this.frames.set(source, frame);
-    const url = source.replace('://sunny/', '://' + this.host + '/');
+    const url = source.replace('://ribbontriever/', '://' + this.host + '/');
     window.comtriever.getFrameInfo(url, true).then(async info => {
       if (!info || this.frames.get(source) !== frame) return;
       const blob = new Blob([info.png], { type: 'image/png' });
@@ -121,7 +121,7 @@ class PetAnimator {
   get images() { return [...this.imageBySource.values()]; }
 
   loadImage(source) {
-    if (this.gait && this.walkFrames && /^retriever-art:\/\/sunny\/(sit|rise|walk|walkJoin|sitDown)\//.test(source)) {
+    if (this.gait && this.walkFrames && /^retriever-art:\/\/ribbontriever\/(sit|rise|walk|walkJoin|sitDown)\//.test(source)) {
       return this.walkFrames.load(source);
     }
     if (this.firstStride && source === this.manifest.standingSource) return this.firstStride;
@@ -134,7 +134,7 @@ class PetAnimator {
     let url = source;
     if (source.startsWith('retriever-art:')) {
       img.crossOrigin = 'anonymous';
-      if (this.manifest.photoHost) url = source.replace('://sunny/', '://' + this.manifest.photoHost + '/');
+      if (this.manifest.photoHost) url = source.replace('://ribbontriever/', '://' + this.manifest.photoHost + '/');
     }
     img.src = url;
     const ready = Promise.all([img.decode(), window.comtriever.getFrameInfo?.(url)]).then(([, info]) => {
@@ -144,7 +144,7 @@ class PetAnimator {
     });
     ready.catch(() => {}); // A missing frame leaves the last presented image in place.
     this.decoding.set(img, ready);
-    if (this.manifest.skin === 'sunny' && this.imageBySource.size >= 36) this.imageBySource.delete(this.imageBySource.keys().next().value);
+    if (this.manifest.skin === 'ribbontriever' && this.imageBySource.size >= 36) this.imageBySource.delete(this.imageBySource.keys().next().value);
     this.imageBySource.set(source, img);
     return img;
   }
@@ -370,11 +370,11 @@ class PetAnimator {
     let stretch = 1;
     if (!document.hidden) {
       const t = elapsed / 1000;
-      if ((name === 'idle' || name === 'sleep') && this.manifest.skin !== 'sunny') {
+      if ((name === 'idle' || name === 'sleep') && this.manifest.skin !== 'ribbontriever') {
         const breath = Math.sin(t * (name === 'sleep' ? 1.6 : 2.1));
         lift = breath * 0.7;
         stretch = 1 + breath * 0.008;
-      } else if ((name === 'walk' || name === 'goHome') && this.manifest.skin !== 'sunny') {
+      } else if ((name === 'walk' || name === 'goHome') && this.manifest.skin !== 'ribbontriever') {
         const stride = phase / 1000 * 2 * Math.PI * 2.5;
         lift = -Math.abs(Math.sin(stride)) * 2;
         tilt = Math.sin(stride) * 0.7;

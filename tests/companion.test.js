@@ -14,7 +14,7 @@ test('Sunny approaches a settled ball with the catch pose facing it, including a
     const progress = model.normalizeProgress({});
     const gaitFrame = { clip: 'walk', index: 8 };
     const controller = new CompanionController({
-      appearance: () => 'sunny', petSize: () => size, pet: () => ({ getContentBounds: () => bounds }),
+      appearance: () => 'ribbontriever', petSize: () => size, pet: () => ({ getContentBounds: () => bounds }),
       createChaseGait: () => ({ currentFrame: () => gaitFrame, advance: () => ({ distance: 0.4, frame: null }) }),
       state: () => ({ progress }), save() {}, broadcast() {},
       move: x => { bounds.x = Math.round(x); }, send: (_name, payload) => events.push(payload),

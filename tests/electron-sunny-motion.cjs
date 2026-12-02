@@ -8,7 +8,7 @@ const path = require('node:path');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'comtriever-sunny-motion-'));
 app.setPath('userData', directory);
 fs.writeFileSync(path.join(directory, 'state.json'), JSON.stringify({
-  profileVersion: 1, adopted: true, petName: '써니', appearance: 'sunny',
+  profileVersion: 1, adopted: true, petName: '써니', appearance: 'ribbontriever',
   wanderEnabled: false, launchAtLogin: false, windowWalking: false,
 }));
 process.env.COMTRIEVER_TEST_MODE = '1';
@@ -35,7 +35,7 @@ app.whenReady().then(async () => {
   for (const win of BrowserWindow.getAllWindows()) if (win !== pet) win.hide();
   const run = code => pet.webContents.executeJavaScript(code);
   await until(() => run('typeof animator !== "undefined" && animator?.image?.complete').catch(() => false), 'first frame');
-  assert.equal(await run('animator.manifest.skin'), 'sunny');
+  assert.equal(await run('animator.manifest.skin'), 'ribbontriever');
   pet.webContents.setBackgroundThrottling(false);
   screen.getCursorScreenPoint = () => ({ x: -10000, y: -10000 });
   const area = screen.getPrimaryDisplay().workArea;
@@ -110,7 +110,7 @@ app.whenReady().then(async () => {
     await idle();
     await run(`noteCursorLeft(); setDirection("${facing}"); trace.length = 0;
       animator.rest.position = animator.rest.target = ${position}; animator.rest.elapsed = 0`);
-    const seat = 'retriever-art://sunny/sit/' + position;
+    const seat = 'retriever-art://ribbontriever/sit/' + position;
     await until(() => run(`animator.presentedSource === '${seat}'`), 'starting seat');
     await run('animator.stop()');
     const before = await snap(facing);

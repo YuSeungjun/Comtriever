@@ -9,7 +9,6 @@ contextBridge.exposeInMainWorld('comtriever', {
   getRetrieverManifest: (skin) => ipcRenderer.invoke('assets:getRetrieverManifest', skin),
   getFrameInfo: (source, walking = false) => ipcRenderer.invoke('assets:getFrameInfo', source, walking),
   saveProfile: (profile) => ipcRenderer.invoke('profile:save', profile),
-  importSunny: () => ipcRenderer.invoke('profile:importSunny'),
   sendHome: () => ipcRenderer.send('pet:sendHome'),
   callBack: () => ipcRenderer.send('pet:callBack'),
   setDisplayMode: (mode) => ipcRenderer.send('pet:setDisplayMode', mode),
