@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'comtriever-release-'));
 app.setPath('userData', directory);
 fs.writeFileSync(path.join(directory, 'state.json'), JSON.stringify({
+  profileVersion: 1, adopted: true, petName: '리트리버', appearance: process.env.COMTRIEVER_TEST_SKIN || 'pixel',
   wanderEnabled: false, windowWalking: false, launchAtLogin: false, petSize: 'small',
 }));
 process.env.COMTRIEVER_TEST_MODE = '1';
@@ -36,6 +37,20 @@ app.whenReady().then(async () => {
     const area = screen.getPrimaryDisplay().workArea;
     const base = { x: area.x + 120, y: area.y + 180 };
     const floorY = area.y + area.height - pet.getBounds().height;
+    await run('window.flightEvents = []; window.comtriever.onFlight(event => window.flightEvents.push(event)); void 0');
+    const sunny = process.env.COMTRIEVER_TEST_SKIN === 'sunny';
+    if (sunny) {
+      pet.webContents.setBackgroundThrottling(false);
+      await run(`window.touchdown = []; const originalPresent = animator.onPresent;
+        animator.onPresent = (source, player) => {
+          originalPresent(source, player);
+          if (player.currentName === 'land' || (player.currentName === 'idle' && touchdown.at(-1)?.motion === 'land')) {
+            if (source !== touchdown.at(-1)?.source || player.currentName !== touchdown.at(-1)?.motion) {
+              touchdown.push({ motion: player.currentName, source, photo: player.image.currentSrc, transform: sprite.style.transform });
+            }
+          }
+        }; void 0`);
+    }
     const reset = async () => {
       await until(() => run('!airborne && !busy && !pointerDrag'), 'ready for next release');
       pet.setPosition(base.x, base.y);
@@ -65,6 +80,27 @@ app.whenReady().then(async () => {
     assert.equal(pet.getBounds().x, base.x, 'cancel coordinates never move the pet sideways');
     assert.ok(pet.getBounds().y > base.y, 'cancelled release falls from its last valid position');
     await landed();
+    const flightEvents = () => run('window.flightEvents');
+    const first = await flightEvents();
+    assert.equal(first[0].phase, 'start');
+    assert.deepEqual([first[0].vx, first[0].vy], [0, 0]);
+    assert.ok(Number.isSafeInteger(first[0].flightId));
+    if (sunny) {
+      assert.deepEqual(first.map(e => e.phase), ['start', 'brace', 'land'], 'anticipates contact once and plants on the first landing');
+      assert.ok(first.at(-1).incomingVy > 0);
+      const poses = await run('touchdown');
+      const seated = await run('animator.manifest.restSource');
+      assert.ok(poses.filter(p => p.motion === 'land' && p.source.includes('/motion/descent-')).length >= 4,
+        'several authored contact and recovery poses appear before the seat');
+      const [last, next] = poses.slice(-2);
+      assert.deepEqual([last.motion, next.motion, last.source, next.source], ['land', 'idle', seated, seated]);
+      assert.deepEqual([last.photo, last.transform], [next.photo, next.transform], 'idle inherits the exact displayed pixels and placement');
+    } else assert.ok(first.some(e => e.phase === 'bounce' && e.incomingVy > 0 && e.vy < 0), 'floor impact identifies descent and rebound');
+    for (const event of first.slice(1)) {
+      assert.equal(event.flightId, first[0].flightId, 'release, bounces and settlement belong to the same flight');
+      if (event.phase !== 'brace') assert.ok([event.incomingVx, event.incomingVy, event.vx, event.vy].every(Number.isFinite));
+    }
+    assert.deepEqual([first.at(-1).phase, first.at(-1).vx, first.at(-1).vy], ['land', 0, 0]);
     console.log('PASS cancelled IPC release ignores invalid event coordinates and lands');
 
     for (const kind of ['pointercancel', 'lostpointercapture', 'Escape']) {
@@ -112,6 +148,9 @@ app.whenReady().then(async () => {
     await delay(80);
     assert.ok(pet.getBounds().y < releasedY, 'deliberate upward throws still have an arc');
     await landed();
+    const starts = (await flightEvents()).filter(e => e.phase === 'start');
+    assert.equal(new Set(starts.map(e => e.flightId)).size, starts.length, 'releases and new throws receive distinct flight IDs');
+    assert.ok(starts.at(-1).vy < 0, 'renderer receives the upward release momentum');
     assert.deepEqual(errors, []);
     console.log('PASS upward throwing arc and landing, with no renderer errors');
     app.exit(0);

@@ -13,7 +13,8 @@ const targetID = Number(process.env.COMTRIEVER_LIVE_WINDOW_ID);
 if (!Number.isInteger(targetID) || targetID <= 0) throw new Error('Set COMTRIEVER_LIVE_WINDOW_ID to an existing application window ID');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'comtriever-live-window-'));
 app.setPath('userData', directory);
-fs.writeFileSync(path.join(directory, 'state.json'), JSON.stringify({ displayMode: 'desktopOnly', petSize: 'large', wanderEnabled: false, launchAtLogin: false }));
+fs.writeFileSync(path.join(directory, 'state.json'), JSON.stringify({
+  profileVersion: 1, adopted: true, petName: '픽셀', appearance: 'pixel', displayMode: 'desktopOnly', petSize: 'large', wanderEnabled: false, launchAtLogin: false }));
 process.env.COMTRIEVER_TEST_MODE = '1';
 process.env.COMTRIEVER_TEST_SURFACES = '1';
 require('../src/main');

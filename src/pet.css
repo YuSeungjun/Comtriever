@@ -29,7 +29,7 @@ body {
 .pet {
   position: absolute;
   left: 30px;
-  bottom: 14px;
+  bottom: var(--pet-bottom, 14px);
   width: var(--pet-size);
   height: var(--pet-size);
   padding: 0;
@@ -111,6 +111,43 @@ body {
 }
 .heart-effect { position: absolute; bottom: 130px; color: #c95e6b; font: 800 18px -apple-system, sans-serif; text-shadow: 0 1px 2px #fff; animation: floatHeart 1200ms ease-out forwards; }
 @keyframes floatHeart { from { opacity: 1; transform: translateY(0) scale(.8); } 35% { opacity: 1; transform: translateY(-18px) scale(1.1); } to { opacity: 0; transform: translateY(-52px) scale(1); } }
+
+.sleep-effect {
+  display: none;
+  position: absolute;
+  left: var(--sleep-x);
+  top: var(--sleep-y);
+  pointer-events: none;
+  color: #f9f4e7;
+  font: italic 750 clamp(14px, calc(var(--pet-size) * .045), 22px)/1 -apple-system, sans-serif;
+  text-shadow: 0 1px 3px #4e463d, 0 0 2px #605647;
+}
+.stage:has(.pet.sleeping .sprite[data-skin=sunny][data-motion=sleep]) .sleep-effect { display: block; }
+.sleep-effect span { position: absolute; bottom: 0; left: 0; animation: sunnySleep 3s ease-out infinite both; }
+.sleep-effect span:nth-child(2) { animation-delay: -1s; }
+.sleep-effect span:nth-child(3) { animation-delay: -2s; }
+@keyframes sunnySleep {
+  0% { opacity: 0; transform: translate(-50%, 0) scale(.55); }
+  18%, 58% { opacity: .9; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--sleep-drift)), -2.1em) scale(1.05); }
+}
+.heart-effect.stroke-heart {
+  bottom: auto;
+  font-size: clamp(14px, calc(var(--pet-size) * .04), 20px);
+  line-height: 1;
+  white-space: nowrap;
+  animation: strokeHeart 1.15s ease-out both;
+}
+@keyframes strokeHeart {
+  0% { opacity: 0; transform: translate(-50%, -60%) scale(.7); }
+  16%, 48% { opacity: .95; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--heart-drift)), -2.75em) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sleep-effect span { position: static; animation: none; }
+  .heart-effect.stroke-heart { animation: none; opacity: .9; transform: translate(-50%, -85%); }
+}
+
 .pet-tools { position: absolute; left: 18px; right: 18px; bottom: 0; display: flex; gap: 4px; justify-content: center; opacity: 0; pointer-events: none; transition: opacity 150ms; z-index: 4; }
 .pet-tools.visible, .pet-tools:focus-within, .pet-tools.pinned { opacity: 1; pointer-events: auto; }
 .pet-tools button, .reminder-card button { border: 1px solid #d7cdbc; background: #fffdf4; color: #3d5547; border-radius: 9px; padding: 5px 8px; cursor: pointer; font: 700 11px -apple-system, sans-serif; box-shadow: 0 2px 5px #0001; }
@@ -373,4 +410,45 @@ body {
     transform: scale(1.02);
     opacity: 1;
   }
+}
+.sprite[data-skin=sunny] { image-rendering: auto; position: relative; }
+.sprite[data-skin=sunny] > :nth-child(2) { position: absolute; inset: 0; transform: translateX(var(--blend-nudge)); opacity: var(--blend-opacity); }
+.pet:has(.sprite[data-skin=sunny]) { animation: none; }
+.sprite-motion { position: relative; }
+#muzzlePoint { position: absolute; width: 0; height: 0; pointer-events: none; }
+.sprite > img, .sprite > canvas { display: block; width: 100%; height: 100%; image-rendering: inherit; pointer-events: none; }
+.sprite.holding-paper { position: relative; }
+.sprite.holding-paper::after { content: ''; position: absolute; left: var(--paper-x); top: var(--paper-y); width: 12%; height: 14%; background: repeating-linear-gradient(#fffdf5 0 28%, #cad4d0 29% 32%); border: 1px solid #8e958c; border-radius: 2px; transform: rotate(-13deg); transform-origin: top left; }
+
+.stage:has(.sprite[data-skin=sunny]) {
+  --file-menu-width: min(260px, calc(100vw - var(--view-left, 4px) - var(--view-right, 4px) - 8px));
+}
+.stage.file-dragging:has(.sprite[data-skin=sunny]) .pet::before { content: none; }
+.stage.file-dragging:has(.sprite[data-skin=sunny])::before {
+  content: ''; position: absolute; pointer-events: none; box-sizing: border-box;
+  left: var(--drop-left); top: var(--drop-top); width: var(--drop-width); height: var(--drop-height);
+  border: 2px dashed #286f6e99; border-radius: 16px; background: #fffaf03b;
+}
+.stage:has(.sprite[data-skin=sunny]) .bubble {
+  left: var(--speech-x); top: var(--speech-y); right: auto; margin: 0;
+  max-width: var(--speech-width, 202px); min-width: min(46px, var(--speech-width, 202px));
+}
+.stage:has(.sprite[data-skin=sunny]) .bubble::before { left: var(--tail-x); }
+.stage:has(.sprite[data-skin=sunny]) .bubble[data-side=right]::before { left: -7px; bottom: auto; top: 10px; transform: rotate(135deg); }
+.stage:has(.sprite[data-skin=sunny]) .bubble[data-side=left]::before { left: auto; right: -7px; bottom: auto; top: 10px; transform: rotate(-45deg); }
+.detached-fullness .fullness-gauge {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  transition-property: opacity;
+}
+.stage:has(.sprite[data-skin=sunny]) .file-menu { left: clamp(calc(var(--view-left, 4px) + 4px), calc(var(--drop-left) + var(--drop-width) / 2 - var(--file-menu-width) / 2), calc(100vw - var(--view-right, 4px) - var(--file-menu-width) - 4px)); top: max(var(--view-top), calc(var(--drop-top) - 68px)); }
+.stage:has(.sprite[data-skin=sunny]) .reminder-card { left: calc(var(--view-left, 4px) + 4px); right: calc(var(--view-right, 4px) + 4px); top: var(--view-top, 4px); }
+
+/* Center the row under Sunny's paws, shifting only enough to clear a display edge. */
+.stage:has(.sprite[data-skin=sunny]) .pet-tools {
+  width: max-content;
+  left: 50%;
+  right: auto;
+  translate: clamp(calc(var(--view-left, 0px) - 50vw), -50%, calc(50vw - var(--view-right, 0px) - 100%)) 0;
 }

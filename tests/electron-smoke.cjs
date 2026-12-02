@@ -9,7 +9,7 @@ const directory = process.env.COMTRIEVER_SMOKE_DIR || fs.mkdtempSync(path.join(o
 app.setPath('userData', directory);
 const retiredOptions = ['throwEnabled', 'smoothMotion', 'heldReactions'];
 if (process.env.COMTRIEVER_SMOKE_RESTORE !== '1') {
-  fs.writeFileSync(path.join(directory, 'state.json'), JSON.stringify(Object.fromEntries(retiredOptions.map((key) => [key, false]))));
+  fs.writeFileSync(path.join(directory, 'state.json'), JSON.stringify({ profileVersion: 1, adopted: true, petName: '픽셀', appearance: 'pixel', ...Object.fromEntries(retiredOptions.map((key) => [key, false])) }));
 }
 process.env.COMTRIEVER_TEST_MODE = '1';
 require('../src/main');
@@ -134,8 +134,13 @@ app.whenReady().then(async () => {
     await until(() => ui('window.comtriever.getState().then(s => s.reminders[0].status === "scheduled")'), 'snoozed');
     const repeat = await ui('window.comtriever.getState().then(s => s.reminders[0])');
     assert.ok(repeat.at - Date.now() > 9 * 60000);
+    await ui('selectTab("reminders"); document.querySelector(".reminder-actions [data-action=delete]").focus()');
+    const focusedId = await ui('document.activeElement.closest(".reminder-row").dataset.id');
     const second = await ui(`window.comtriever.addReminder({title:'완료 테스트',at:Date.now()+1100,repeat:'none'})`);
     await until(() => run('reminders.some(r => r.title === "완료 테스트")'), 'second reminder');
+    assert.equal(await ui('document.activeElement.closest(".reminder-row")?.dataset.id'), focusedId, 'another reminder becoming due preserves focus');
+    await ui('document.querySelector(".reminder-actions [data-action=complete]").focus(); window.comtriever.getState().then(renderState)');
+    assert.equal(await ui('document.activeElement.dataset.action'), 'complete', 'clock refresh preserves the focused action');
     await run('document.querySelector("#reminderDone").click()');
     await until(() => ui('window.comtriever.getState().then(s => s.bond.counts.reminder === 1)'), 'completed reward');
     const duplicate = await ui(`window.comtriever.reminderAction(${JSON.stringify(second.reminder.id)}, 'complete')`);

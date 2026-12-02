@@ -13,6 +13,7 @@ let offset = restore ? savedClock.now + 2 * 86400000 - realNow() : 0;
 Date.now = () => realNow() + offset;
 app.setPath('userData', directory);
 if (!restore) fs.writeFileSync(path.join(directory, 'state.json'), JSON.stringify({
+  profileVersion: 1, adopted: true, petName: '픽셀', appearance: 'pixel',
   wanderEnabled: false, windowWalking: false, launchAtLogin: false,
   progress: { fullness: 72, fedAt: Date.now() },
 }));

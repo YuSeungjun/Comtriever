@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'comtriever-tray-'));
 app.setPath('userData', directory);
 fs.writeFileSync(path.join(directory, 'state.json'), JSON.stringify({
+  profileVersion: 1, adopted: true, petName: '픽셀', appearance: 'pixel',
   petVisible: false, wanderEnabled: false, windowWalking: false, launchAtLogin: false,
   progress: { fullness: 60, fullnessPaused: true, fedAt: Date.now() },
 }));

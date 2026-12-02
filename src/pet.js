@@ -22,11 +22,6 @@ const DOUBLE_CLICK_WINDOW_MS = 250;
 const BUBBLE_DURATION_MS = 1800;
 const BUBBLE_SEQUENCE_GAP_MS = 180;
 const CURSOR_NEARBY_RENDERER_COOLDOWN_MS = 3500;
-const PET_SIZE_PX = {
-  small: 156,
-  medium: 188,
-  large: 220,
-};
 const DIALOGUE = {
   click: [
     ['멍!'],
@@ -90,6 +85,7 @@ const CURSOR_NEARBY_REACTIONS = [
 
 let bubbleTimer;
 let bubbleSequenceTimer;
+let fullnessPopup;
 let fullnessFrame = null;
 let fullnessTimer = null;
 let fullnessHideTimer = null;
@@ -101,6 +97,7 @@ let sleepPending = false;
 let pointerDrag = null;
 let clickTimer = null;
 let dragDepth = 0;
+let nativeFileDrag = false;
 let droppedItems = [];
 let fileInteractionLocked = false;
 let fileMenuOpen = false;
@@ -111,7 +108,35 @@ let cursorNearbyReactionPending = false;
 let airborne = false;
 let playingWithToy = false;
 let toyPhase = null;
-// Falling uses a held pose; keep the chase direction for landing separately.
+let activeCatch = null;
+let lastMuzzle = null;
+let reportedSeat = null;
+let activeFlight = null;
+let landingForChase = false;
+let latestChaseFrame;
+const muzzlePoint = document.querySelector('#muzzlePoint');
+
+function sunnyFrameShown(source, player) {
+  if (source.startsWith('retriever-art://sunny/sit/')) {
+    const index = Number(source.slice(source.lastIndexOf('/') + 1));
+    if (index !== reportedSeat) window.comtriever.reportSunnySeat(index);
+    reportedSeat = index;
+  } else reportedSeat = null;
+
+  if (!activeCatch || !playingWithToy || toyPhase !== 'waiting' || !player.carrying) return;
+  const mouth = player.manifest.muzzle[source];
+  if (!mouth) return;
+  const [x, y] = mouth;
+  muzzlePoint.style.left = (x * 100) + '%';
+  muzzlePoint.style.top = (y * 100) + '%';
+  const lip = muzzlePoint.getBoundingClientRect();
+  // Overlap the upper part of the 36 DIP ball with the lower lip, in either direction.
+  const point = { x: lip.x, y: lip.y + 9 };
+  if (lastMuzzle && Math.hypot(lastMuzzle.x - point.x, lastMuzzle.y - point.y) < 0.4) return;
+  lastMuzzle = point;
+  window.comtriever.setBallMuzzle(activeCatch, { x: point.x / innerWidth, y: point.y / innerHeight });
+}
+// Preserve the chase direction through the airborne animation.
 let toyDirection = 'right';
 let lastStrokeAt = -Infinity;
 let reminders = [];
@@ -121,10 +146,25 @@ let queuedWelcome = null;
 const reminderCard = document.querySelector('#reminderCard');
 const petTools = document.querySelector('#petTools');
 const hitTest = new PetHitTest({
-  sprite, tools: petTools, getImage: () => animator?.image,
+  sprite, tools: petTools, getImage: () => sprite.firstElementChild,
   isHolding: () => Boolean(pointerDrag),
 });
 
+
+const layout = new PetLayout(sprite);
+hitTest.onUpdate = () => {
+  layout.update();
+  if (nativeFileDrag && sprite.dataset.skin === 'sunny' && stage.classList.contains('file-dragging') && !layout.accepts(hitTest.point)) {
+    cancelFileHover();
+  }
+};
+hitTest.fileTarget = point => sprite.dataset.skin === 'sunny' && (nativeFileDrag || stage.classList.contains('file-dragging'))
+  ? layout.accepts(point) : undefined;
+window.comtriever.onFileDrag(active => {
+  nativeFileDrag = active;
+  if (!active && stage.classList.contains('file-dragging')) cancelFileHover();
+  hitTest.update();
+});
 
 function showBubble(message, options = {}) {
   showBubbleSequence([message], options);
@@ -137,13 +177,36 @@ function hideBubble() {
 }
 
 function hideFullnessGauge() {
-  cancelAnimationFrame(fullnessFrame);
-  clearTimeout(fullnessTimer);
-  clearTimeout(fullnessHideTimer);
+  const clock = fullnessGauge.ownerDocument.defaultView ?? window;
+  clock.cancelAnimationFrame(fullnessFrame);
+  clock.clearTimeout(fullnessTimer);
+  clock.clearTimeout(fullnessHideTimer);
   fullnessFrame = fullnessTimer = fullnessHideTimer = null;
   fullnessGauge.classList.remove('visible');
   fullnessGauge.hidden = true;
+  if (fullnessPopup) {
+    stage.insertBefore(fullnessGauge, bubble.nextSibling);
+    if (!fullnessPopup.closed) fullnessPopup.close();
+    fullnessPopup = null;
+  }
   updateReminderCard();
+}
+
+function openSunnyFullnessGauge() {
+  const popup = window.open('about:blank', '_blank', 'popup,comtriever-fullness=1');
+  if (!popup) return;
+  fullnessPopup = popup;
+  const doc = popup.document;
+  doc.title = '배부름';
+  doc.body.className = 'detached-fullness';
+  doc.body.style.visibility = 'hidden';
+  const css = doc.createElement('link');
+  css.rel = 'stylesheet';
+  css.href = document.querySelector('link[rel="stylesheet"]').href;
+  css.onload = () => { doc.body.style.visibility = 'visible'; };
+  doc.head.append(css);
+  // Move the same live meter, so its value, accessibility label and fade share one clock.
+  doc.body.append(fullnessGauge);
 }
 
 function showFullnessChange(change) {
@@ -157,25 +220,27 @@ function showFullnessChange(change) {
     fullnessValue.textContent = `${Math.round(value)}%`;
     fullnessMeter.setAttribute('aria-valuenow', String(Math.round(value)));
   };
+  if (sprite.dataset.skin === 'sunny') openSunnyFullnessGauge();
   paint(from);
   fullnessGauge.hidden = false;
   // Animate from the actual value before eating/catching, in either direction.
   // State broadcasts must not jump this straight to the final value.
-  const startedAt = performance.now() + 160;
+  const clock = fullnessGauge.ownerDocument.defaultView;
+  const startedAt = clock.performance.now() + 160;
   const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 160 : 1200;
   const animate = (now) => {
     fullnessGauge.classList.add('visible');
     const fraction = Math.min(1, Math.max(0, (now - startedAt) / duration));
     paint(from + (to - from) * (1 - (1 - fraction) ** 3));
-    fullnessFrame = fraction < 1 ? requestAnimationFrame(animate) : null;
+    fullnessFrame = fraction < 1 ? clock.requestAnimationFrame(animate) : null;
   };
-  fullnessFrame = requestAnimationFrame(animate);
-  fullnessTimer = setTimeout(() => {
-    cancelAnimationFrame(fullnessFrame);
+  fullnessFrame = clock.requestAnimationFrame(animate);
+  fullnessTimer = clock.setTimeout(() => {
+    clock.cancelAnimationFrame(fullnessFrame);
     fullnessFrame = fullnessTimer = null;
     paint(to);
     fullnessGauge.classList.remove('visible');
-    fullnessHideTimer = setTimeout(hideFullnessGauge, 220);
+    fullnessHideTimer = clock.setTimeout(hideFullnessGauge, 220);
   }, 3000);
   updateReminderCard();
 }
@@ -196,6 +261,7 @@ function showBubbleSequence(messages, options = {}) {
     bubble.textContent = queue[index];
     bubble.classList.toggle('action-result', options.variant === 'actionResult');
     bubble.classList.add('visible');
+    layout.update();
     bubbleTimer = window.setTimeout(() => {
       bubble.classList.remove('visible');
       bubble.classList.remove('action-result');
@@ -261,7 +327,7 @@ function scheduleIdleTimers() {
 
 function scheduleIdleVariantTimer() {
   clearIdleVariantTimer();
-  if (!canPlayIdleVariant()) return;
+  if (animator?.manifest.skin === 'sunny' || !canPlayIdleVariant()) return;
 
   idleVariantTimer = window.setTimeout(() => {
     idleVariantTimer = null;
@@ -351,8 +417,21 @@ function setSelectedFileAction(action) {
   trashFileAction.classList.toggle('selected', action === 'trash');
 }
 
+function acceptsFileDrag(event) {
+  if (sprite.dataset.skin !== 'sunny') return true;
+  return event.dataTransfer?.types.includes('Files') && layout.accepts({ x: event.clientX, y: event.clientY });
+}
+
+function cancelFileHover() {
+  if (!stage.classList.contains('file-dragging')) return;
+  hideFileDropTarget();
+  if (!fileMenuOpen && !fileActionRunning) endFileInteraction();
+}
+
 async function handleFileDrop(event) {
+  // An in-flight native hit-test update can deliver one final event outside the target.
   event.preventDefault();
+  if (!acceptsFileDrag(event)) { cancelFileHover(); return; }
   hideFileDropTarget();
 
   const paths = getDroppedFilePaths(event);
@@ -431,7 +510,7 @@ function enterSleep() {
   sleeping = true;
   sleepPending = false;
   pet.classList.add('sleeping');
-  animator?.play('sleep');
+  if (animator) animator.play('lieDown', { onComplete: () => { if (sleeping) animator.play('sleep'); } });
   showBubbleSequence(randomDialogueSequence('sleep'));
   window.comtriever.notifySleepStarted();
 }
@@ -445,11 +524,6 @@ function setDirection(direction = 'right') {
   const facingLeft = direction === 'left';
   spriteWrap.classList.toggle('direction-left', facingLeft);
   stage.dataset.facing = facingLeft ? 'left' : 'right';
-}
-
-function applyPetSize(size = 'medium') {
-  const petSize = PET_SIZE_PX[size] ?? PET_SIZE_PX.medium;
-  document.documentElement.style.setProperty('--pet-size', petSize + 'px');
 }
 
 function playIdle() {
@@ -498,7 +572,7 @@ function playHappy(options = {}) {
   home.classList.remove('visible');
   pet.classList.add('happy');
   showBubbleSequence(messages);
-  animator.play('happy', {
+  animator.play(animator.sunny ? 'pawHello' : 'happy', {
     onComplete: () => {
       pet.classList.remove('happy');
       playIdle();
@@ -516,6 +590,7 @@ function playOneShotMotion(name, options = {}) {
 
   const played = animator?.play(name, {
     onComplete: options.onComplete ?? playIdle,
+    handSide: options.handSide,
   });
 
   if (played) return true;
@@ -555,7 +630,7 @@ function playSpecialHappy(options = {}) {
   });
 }
 
-function playGoingHome(direction) {
+function playGoingHome(direction, gait) {
   airborne = false;
   playingWithToy = false;
   clearPointerDrag();
@@ -567,7 +642,7 @@ function playGoingHome(direction) {
   pet.classList.remove('happy', 'special-happy', 'pop-in', 'sleeping');
   home.classList.add('visible');
   showBubbleSequence(randomDialogueSequence('goingHome'));
-  animator?.play('goHome');
+  animator?.play('goHome', { gait: animator.sunny ? gait : undefined });
 }
 
 function playCalledBack() {
@@ -596,14 +671,14 @@ function playCalledBack() {
   });
 }
 
-function playWandering(direction, speed = 160) {
+function playWandering(direction, speed = 160, gaitFrame) {
   clearClickTimer();
   clearIdleTimers();
   busy = true;
   setDirection(direction);
   pet.classList.remove('happy', 'special-happy', 'pop-in', 'sleeping');
   home.classList.remove('visible');
-  animator?.play('walk', { rate: Math.max(0.65, Math.min(1.35, speed / 160)) });
+  animator?.play('walk', { skipTransition: playingWithToy, gaitFrame, rate: Math.max(0.65, Math.min(1.35, speed / 160)) });
 }
 
 function playIdleVariant(name) {
@@ -624,7 +699,7 @@ function playPressed(name) {
   clearClickTimer();
   clearIdleTimers();
   busy = true;
-  setDirection('right');
+  if (!animator?.sunny) setDirection('right');
   pet.classList.remove('happy', 'special-happy', 'pop-in', 'sleeping');
   home.classList.remove('visible');
   animator?.play(name);
@@ -771,7 +846,8 @@ function showCursorNearbyReaction() {
   lastCursorNearbyReactionType = reaction.type;
   lastCursorNearbyReactionAt = Date.now();
   cursorNearbyReactionPending = false;
-  playOneShotMotion(reaction.motion, {
+  const seatedLook = reaction.type === 'welcome' && animator?.sunny;
+  playOneShotMotion(seatedLook ? 'lookAtVisitor' : reaction.motion, {
     messages: [randomChoice(reaction.messages)],
   });
 }
@@ -813,13 +889,19 @@ function wakeFromSystemActivity() {
   sleeping = false;
   sleepPending = false;
   pet.classList.remove('sleeping');
-  if (wasSleeping && !busy) playIdle();
+  if (wasSleeping && !busy) playWake();
+}
+
+function playWake() {
+  if (animator?.currentName === 'sleep' && animator.manifest.animations.wake) {
+    playOneShotMotion('wake', { force: true });
+  } else playIdle();
 }
 
 function wakeFromPointerInteraction() {
   const wasSleeping = sleeping;
   noteUserInteraction();
-  if (wasSleeping && !busy) playIdle();
+  if (wasSleeping && !busy) playWake();
 }
 
 function getPointer(event) {
@@ -896,12 +978,18 @@ document.addEventListener('pointermove', (event) => {
       pointerDrag.strokeDistance += Math.min(travel, 45);
       const bounds = pet.getBoundingClientRect();
       const inside = event.clientX >= bounds.left && event.clientX <= bounds.right && event.clientY >= bounds.top && event.clientY <= bounds.bottom;
-      if (inside && pointerDrag.strokeDistance >= 70 && performance.now() - lastStrokeAt > 900) {
+      const contact = { x: event.clientX, y: event.clientY };
+      if (inside && pointerDrag.strokeDistance >= 70 && performance.now() - lastStrokeAt > 900
+          && (!animator?.sunny || hitTest.spriteContains(contact))) {
         pointerDrag.strokeDistance = 0;
         lastStrokeAt = performance.now();
         const y = (event.clientY - bounds.top) / bounds.height;
-        const region = y < 0.43 ? 'head' : y < 0.67 ? 'body' : 'belly';
-        strokePet(region);
+        // Sunny's seated muzzle falls below the eye line in the square photo.
+        const headBottom = animator?.presentedSource?.includes('/sit/') || animator?.gesture ? 0.52 : 0.43;
+        const region = y < headBottom ? 'head' : y < 0.67 ? 'body' : 'belly';
+        const handX = (event.clientX - bounds.left) / bounds.width;
+        const photoX = stage.dataset.facing === 'left' ? 1 - handX : handX;
+        strokePet(region, photoX < 0.51 ? 'left' : 'right', contact);
       }
     }
     event.preventDefault();
@@ -938,11 +1026,14 @@ document.addEventListener('pointerup', (event) => {
 
   const wasLongPressed = pointerDrag.longPressed;
   const wasMoved = pointerDrag.moved;
+  const finishStroke = pointerDrag.stroking && animator?.timer != null
+    && ['strokeHead', 'strokeBelly'].includes(animator.currentName);
   const wokeFromSleep = pointerDrag.wokeFromSleep;
   clearPointerDrag(event);
   if (wasLongPressed || wasMoved) {
     clearClickTimer();
-    playIdle();
+    if (finishStroke) animator.play(animator.currentName, { handSide: animator.handSide, release: true, onComplete: playIdle });
+    else playIdle();
     return;
   }
 
@@ -966,12 +1057,17 @@ pet.addEventListener('lostpointercapture', (event) => {
 });
 
 stage.addEventListener('dragenter', (event) => {
+  if (!acceptsFileDrag(event)) return;
+  hitTest.point = { x: event.clientX, y: event.clientY };
   event.preventDefault();
   dragDepth += 1;
-  if (dragDepth === 1) showFileDropTarget();
+  if (!stage.classList.contains('file-dragging')) showFileDropTarget();
 });
 
 stage.addEventListener('dragover', (event) => {
+  if (!acceptsFileDrag(event)) { cancelFileHover(); return; }
+  hitTest.point = { x: event.clientX, y: event.clientY };
+  if (!stage.classList.contains('file-dragging')) showFileDropTarget();
   event.preventDefault();
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
 });
@@ -980,8 +1076,7 @@ stage.addEventListener('dragleave', (event) => {
   event.preventDefault();
   dragDepth = Math.max(0, dragDepth - 1);
   if (dragDepth === 0) {
-    hideFileDropTarget();
-    if (!fileMenuOpen && !fileActionRunning) endFileInteraction();
+    cancelFileHover();
   }
 });
 
@@ -1004,7 +1099,7 @@ document.addEventListener('keydown', (event) => {
 window.comtriever.onStateChanged(applyCompanionState);
 
 window.comtriever.onGoingHome((payload) => {
-  playGoingHome(payload?.direction ?? 'right');
+  playGoingHome(payload?.direction ?? 'right', payload?.gait);
 });
 
 window.comtriever.onArrivedHome(() => {
@@ -1020,11 +1115,30 @@ window.comtriever.onCalledBack(() => {
 });
 
 window.comtriever.onWanderStarted((payload) => {
-  playWandering(payload?.direction ?? 'right', payload?.speed);
+  const walk = () => playWandering(payload?.direction ?? 'right', payload?.speed);
+  if (payload?.gait && animator?.sunny) {
+    clearIdleTimers();
+    busy = true;
+    setDirection(payload.direction);
+    animator.play('walk', { gait: payload.gait, activity: 'walk' });
+    return;
+  }
+  if (!animator || !payload?.riseMs) return walk();
+  clearIdleTimers();
+  busy = true;
+  setDirection(payload.direction);
+  const rise = animator.manifest.animations.rise;
+  animator.play('rise', { rate: rise.frames.length * 1000 / (rise.fps * payload.riseMs), activity: 'walk', onComplete: walk });
 });
 
-window.comtriever.onWanderEnded(() => {
-  playIdle();
+window.comtriever.onWanderEnded((settle) => {
+  if (pointerDrag && animator?.sunny && animator.gait) {
+    animator.stop();
+    return;
+  }
+  if (settle && animator?.currentName === 'walk' && !pointerDrag && !airborne && !playingWithToy && !isFileInteractionActive()) {
+    playOneShotMotion('sitDown', { force: true });
+  } else if (['walk', 'rise'].includes(animator?.currentName)) playIdle();
 });
 
 window.comtriever.onWorkAppReaction(showWorkAppReaction);
@@ -1041,38 +1155,82 @@ window.comtriever.getState().then((state) => {
   applyCompanionState(state);
 });
 
-window.comtriever.getRetrieverManifest().then(async (manifest) => {
-  animator = new PetAnimator(sprite, manifest);
-  await animator.ready;
-  playIdle();
-});
+let requestedSkin;
+async function setPetAppearance(skin, photoHost) {
+  const key = skin === 'sunny' ? photoHost : skin;
+  if (requestedSkin === key) return;
+  requestedSkin = key;
+  try {
+    const next = new PetAnimator(sprite, await window.comtriever.getRetrieverManifest(skin));
+    next.onPresent = sunnyFrameShown;
+    await next.ready;
+    if (requestedSkin !== key) return;
+    const previous = animator;
+    animator = next;
+    if (!previous) return playIdle();
+    const action = previous.currentName, completion = previous.onComplete;
+    const wasStopped = previous.timer === null;
+    previous.stop();
+    clearIdleVariantTimer();
+    next.heldMood = previous.heldMood;
+    next.pose = previous.pose;
+    if (playingWithToy && !airborne && ['aim', 'waiting'].includes(toyPhase)) return waitForBall();
+    if (playingWithToy && !airborne) return playWandering(toyDirection, 230, latestChaseFrame);
+    const current = next.manifest.animations[action] ? action : 'idle';
+    next.play(current, { rate: previous.rate, activity: previous.activity, onComplete: completion });
+    if (current === 'idle') scheduleIdleTimers();
+    if (wasStopped && isFileInteractionActive()) holdFileInteraction();
+  } catch (error) {
+    if (requestedSkin === key) requestedSkin = null;
+    console.error('리트리버 외형을 불러오지 못했어요.', error);
+  }
+}
 
-function floatHeart(text = '♥') {
+function floatHeart(text = '♥', contact) {
   const effect = document.createElement('span');
   effect.className = 'heart-effect';
   effect.textContent = text;
-  effect.style.left = `${75 + Math.random() * 65}px`;
+  if (contact) {
+    effect.classList.add('stroke-heart');
+    const body = layout.body;
+    let side = body && contact.x < (body.left + body.right) / 2 ? -1 : 1;
+    const edge = contact.x + side * 38;
+    if (edge < Math.max(0, screen.availLeft - window.screenX) ||
+        edge > Math.min(innerWidth, screen.availLeft + screen.availWidth - window.screenX)) side *= -1;
+    effect.style.left = (contact.x + side * 8) + 'px';
+    effect.style.top = (contact.y - 6) + 'px';
+    effect.style.setProperty('--heart-drift', side * 20 + 'px');
+  } else effect.style.left = `${75 + Math.random() * 65}px`;
   document.querySelector('#petEffects').append(effect);
   effect.addEventListener('animationend', () => effect.remove(), { once: true });
   setTimeout(() => effect.remove(), 1800);
 }
 
-function strokePet(region) {
+function strokePet(region, handSide, contact) {
   noteUserInteraction();
+  const seated = Boolean(animator?.sunny);
   const responses = {
-    head: { motion: 'headTilt', message: '머리 쓰다듬어주니까 좋아!' },
-    body: { motion: 'tailWag', message: '따뜻한 손이다멍 ♥' },
-    belly: { motion: 'happy', message: '간지러워! 헤헤!' },
+    head: { motion: seated ? 'strokeHead' : 'headTilt', message: '머리 쓰다듬어주니까 좋아!' },
+    body: { motion: seated ? 'strokeBelly' : 'tailWag', message: '따뜻한 손이다멍 ♥' },
+    belly: { motion: seated ? 'strokeBelly' : 'happy', message: '간지러워! 헤헤!' },
   };
   const response = responses[region];
-  playOneShotMotion(response.motion, { force: true, messages: [response.message] });
-  floatHeart();
+  const sameStroke = seated && pointerDrag?.lastStrokeMotion === response.motion
+    && animator.currentName === response.motion && animator.timer !== null;
+  if (pointerDrag) pointerDrag.lastStrokeMotion = response.motion;
+  if (sameStroke) showBubble(response.message);
+  else playOneShotMotion(response.motion, { force: true, messages: [response.message], handSide });
+  floatHeart('♥', seated ? contact : undefined);
   window.comtriever.petStroke(region);
 }
 
 function applyCompanionState(state) {
   companionState = state;
-  applyPetSize(state.petSize);
+  if (fullnessPopup && state.appearance !== 'sunny') hideFullnessGauge();
+  setPetAppearance(state.appearance, state.sunnyPhotoHost);
+  pet.setAttribute('aria-label', state.petName);
+  document.documentElement.style.setProperty('--pet-size', state.petSizePx + 'px');
+  document.documentElement.style.setProperty('--pet-bottom', state.petBottom + 'px');
   if (pointerDrag?.longPressed) updateHeldMood();
   reminders = (state.reminders ?? []).filter((r) => r.status === 'due');
   document.querySelector('#snackButton').disabled = !state.petVisible || Boolean(state.activity) || state.bond?.fullness > 85;
@@ -1110,26 +1268,49 @@ pet.addEventListener('contextmenu', (event) => { event.preventDefault(); petTool
 document.querySelector('#reminderDone').addEventListener('click', () => reminders[0] && window.comtriever.reminderAction(reminders[0].id, 'complete'));
 document.querySelector('#reminderSnooze').addEventListener('click', () => reminders[0] && window.comtriever.reminderAction(reminders[0].id, 'snooze'));
 window.comtriever.onReminders(() => updateReminderCard());
-window.comtriever.onBondReward(({ xp, message }) => {
-  if (xp) floatHeart(`♥ +${xp}`);
+window.comtriever.onBondReward(({ xp, message, source }) => {
+  if (xp) {
+    if (source === 'stroke' && animator?.sunny) {
+      const hearts = document.querySelectorAll('#petEffects .stroke-heart');
+      if (hearts.length) hearts[hearts.length - 1].textContent = `♥ +${xp}`;
+    } else floatHeart(`♥ +${xp}`);
+  }
   if (message && !airborne && !playingWithToy && !pointerDrag && !isFileInteractionActive()) playOneShotMotion('celebrate', { force: true, messages: [message] });
 });
-window.comtriever.onFlight(({ phase, vx, playing, perched }) => {
+window.comtriever.onFlight(({ phase, vx, playing, perched, flightId, playDrop }) => {
+  if (phase !== 'start' && flightId !== activeFlight) return;
   if (phase === 'start') {
+    activeFlight = flightId;
+    landingForChase = false;
     airborne = true;
     clearClickTimer();
-    playPressed('pressedHold');
+    busy = true;
+    clearIdleTimers();
+    if (animator?.sunny) {
+      const lifted = animator.currentName?.startsWith('pressed') || animator.presentedSource?.includes('/held-');
+      const motion = playDrop ? 'fallToChase' : lifted ? 'released' : 'fallFront';
+      animator.play(motion, { skipTransition: motion !== 'released' });
+    } else animator?.play('jump');
     pet.classList.add('airborne');
-    if (animator) animator.pose = { tilt: Math.max(-16, Math.min(16, (vx ?? 0) / 70)), lift: 0 };
-  } else if (phase === 'bounce') {
+    if (animator) animator.pose = { tilt: animator.sunny ? 0 : Math.max(-16, Math.min(16, (vx ?? 0) / 70)), lift: 0 };
+  } else if (phase === 'brace' && animator?.sunny) {
+    animator.play(playDrop ? 'braceToChase' : 'brace', { skipTransition: true });
+  } else if (phase === 'bounce' && !animator?.sunny) {
     document.querySelector('#spriteMotion').animate([{ scale: '1.08 0.9' }, { scale: '1 1' }], { duration: 230, easing: 'ease-out' });
   } else if (phase === 'land') {
+    activeFlight = null;
     airborne = false;
     pet.classList.remove('airborne', 'held');
     if (animator) animator.pose = { tilt: 0, lift: 0 };
     if (playing && ['aim', 'waiting'].includes(toyPhase)) waitForBall();
-    else if (playing) playWandering(toyDirection, 230);
-    else playOneShotMotion('happy', { force: true, messages: [perched ? '여기 올라앉아도 되지? 멍!' : '사뿐! 잘 내려왔어.'] });
+    else if (playing && animator?.sunny) {
+      landingForChase = true;
+      animator.play(playDrop ? 'landToChase' : 'land', { skipTransition: Boolean(playDrop), rate: playDrop ? 1 : 1.6, onComplete: () => {
+        landingForChase = false;
+        if (playingWithToy && !airborne) playWandering(toyDirection, 230, latestChaseFrame);
+      } });
+    } else if (playing) playWandering(toyDirection, 230);
+    else playOneShotMotion(animator?.sunny ? 'land' : 'happy', { force: true, messages: [perched ? '여기 올라앉아도 되지? 멍!' : '사뿐! 잘 내려왔어.'] });
   }
   updateReminderCard();
 });
@@ -1142,18 +1323,37 @@ function waitForBall() {
     pet.classList.remove('happy', 'special-happy', 'pop-in', 'sleeping', 'airborne', 'held');
     setDirection(toyDirection);
     if (animator) animator.pose = { tilt: 0, lift: 0 };
-    animator?.play('idle');
+    const caught = toyPhase === 'waiting' && animator?.manifest.animations.holdBall;
+    animator?.play(caught ? 'holdBall' : 'idle', { skipTransition: Boolean(caught), activity: 'busy' });
     window.comtriever.setActivity('busy');
   }
 }
 
-window.comtriever.onPlay(({ phase, kind, direction, xp, message, rounds, fullnessChange }) => {
+window.comtriever.onPlay(({ phase, kind, direction, xp, message, rounds, fullnessChange, catchId, gaitFrame }) => {
+  if (gaitFrame) latestChaseFrame = gaitFrame;
+  if (landingForChase && phase === 'chase') {
+    if (direction) toyDirection = direction;
+    return;
+  }
+  if (phase !== 'chase') {
+    landingForChase = false;
+    latestChaseFrame = gaitFrame;
+  }
+  if (gaitFrame && playingWithToy && !airborne && animator?.currentName === 'walk' && toyPhase === 'chase' && direction === toyDirection) {
+    animator.queueChaseFrame(gaitFrame);
+    return;
+  }
   toyPhase = phase;
+  activeCatch = phase === 'waiting' ? catchId : null;
+  lastMuzzle = null;
   if (direction === 'left' || direction === 'right') toyDirection = direction;
   if (phase === 'start' || phase === 'chase' || phase === 'thrown') {
-    if (phase === 'start') hideFullnessGauge();
+    if (phase === 'start') {
+      hideFullnessGauge();
+      noteUserInteraction();
+    }
     playingWithToy = true;
-    if (!airborne) playWandering(toyDirection, 230);
+    if (!airborne) playWandering(toyDirection, 230, gaitFrame);
     if (phase === 'start') showBubble(kind === 'snack' ? '간식 냄새! 내가 갈게!' : '공이다! 잡으러 갈게!');
     if (phase === 'thrown') showBubble(randomChoice(['이번에도 내가 잡을게!', '멍! 공 따라 출발!', '어디로 갔지? 내가 찾을게!']));
   } else if (phase === 'waiting') {
@@ -1177,6 +1377,8 @@ window.comtriever.onPlay(({ phase, kind, direction, xp, message, rounds, fullnes
 window.comtriever.onCompanionEnd(({ cancelPointer } = {}) => {
   hideFullnessGauge();
   toyPhase = null;
+  activeFlight = null;
+  landingForChase = false;
   if (cancelPointer) clearPointerDrag();
   airborne = playingWithToy = false;
   if (animator) animator.pose = { tilt: 0, lift: 0 };
@@ -1213,7 +1415,7 @@ function showWelcome({ seconds, level }) {
   noteUserInteraction();
   const messages = seconds >= 1800 ? ['돌아왔구나!', '보고 싶었어. 옆에 있을게 ♥']
     : level >= 3 ? ['내 친구 왔다!', '다시 같이 있자 ♥'] : ['다녀왔어?', '기다리고 있었어! 멍!'];
-  playOneShotMotion(seconds >= 600 ? 'celebrate' : 'tailWag', { force: true, messages });
+  playOneShotMotion('greet', { force: true, messages });
   floatHeart();
 }
 window.comtriever.onWelcome(showWelcome);

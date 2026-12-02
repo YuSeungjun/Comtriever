@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, clipboard, ipcMain, nativeImage, powerMonitor, screen, shell } = require('electron');
+const { app, BrowserWindow, Menu, Tray, clipboard, dialog, ipcMain, nativeImage, powerMonitor, protocol, screen, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { execFile } = require('node:child_process');
@@ -7,16 +7,32 @@ const { throwVelocity, movementBounds } = require('./physics');
 const { CompanionController } = require('./companion-controller');
 const { WindowSurfaces } = require('./window-surfaces');
 const { WindowPerch } = require('./window-perch');
-const { exposedSurfaces } = require('./surfaces');
+const { exposedSurfaces, groundInset } = require('./surfaces');
 const { Presence } = require('./pet-behavior');
+const { InteractionMonitor, overlapsTyping, dodgeOptions } = require('./typing-avoidance');
 const { attachPetMouse } = require('./pet-mouse');
+const { loadSunny, importSunny, packedFrame } = require('./sunny-pack');
+const { packagedFrame } = require('./packaged-frame');
+const { ART_WIDTH, buildGait, createChaseGait, distanceAt, walkingLimits } = require('./sunny-gait');
+const { pixelManifest, sunnyManifest } = require('./retriever-art');
+
+protocol.registerSchemesAsPrivileged([{ scheme: 'retriever-art', privileges: { standard: true, secure: true, corsEnabled: true, supportFetchAPI: true } }]);
+const nameSegments = new Intl.Segmenter('ko', { granularity: 'grapheme' });
+let sunny;
+let sunnyCachePath;
+let sunnySeat;
 
 const DEFAULT_STATE = {
+  profileVersion: 1,
+  adopted: false,
+  appearance: 'pixel',
+  petName: '',
   petVisible: true,
   displayMode: 'alwaysOnTop',
   petPosition: null,
   petSize: 'medium',
   wanderEnabled: true,
+  typingAvoidance: true,
   launchAtLogin: true,
   windowWalking: true,
   welcomeBack: true,
@@ -30,9 +46,9 @@ const WANDER_DISTANCE_MIN_PX = 70;
 const WANDER_DISTANCE_MAX_PX = 340;
 const PET_EDGE_MARGIN_PX = 14;
 const PET_SIZE_OPTIONS = {
-  small: { petSize: 156, windowWidth: 222, windowHeight: 230 },
-  medium: { petSize: 188, windowWidth: 254, windowHeight: 262 },
-  large: { petSize: 220, windowWidth: 286, windowHeight: 294 },
+  small: { pixel: 156, sunnyFraction: 0.2 },
+  medium: { pixel: 188, sunnyFraction: 0.3 },
+  large: { pixel: 220, sunnyFraction: 0.4 },
 };
 const WORK_APP_CHECK_INTERVAL_MS = 3500;
 const WORK_APP_REACTION_COOLDOWN_MS = 15000;
@@ -96,6 +112,8 @@ if (process.platform === 'darwin') {
 
 let settingsWindow;
 let petWindow;
+let fullnessWindow;
+let windowAppearance;
 let tray;
 let state = { ...DEFAULT_STATE };
 let appReactionTimer;
@@ -131,6 +149,12 @@ let nextCursorNearbyPulseAt = 0;
 let cursorNearRetryUntil = 0;
 let lastCursorNearAttemptAt = 0;
 let companion;
+let interactionMonitor;
+let typingPermission;
+let nativeFileDrag = false;
+let bodyReport;
+let typingZone;
+let dodgeWalking = false;
 let rendererActivity = 'idle';
 let quitting = false;
 let windowSurfaces;
@@ -200,6 +224,7 @@ function updateTrayMenu() {
     { type: 'separator' },
     {
       label: state.petVisible ? '집으로 보내기' : '다시 부르기',
+      enabled: state.adopted,
       click: state.petVisible ? sendPetHome : callPetBack,
     },
     { type: 'separator' },
@@ -245,10 +270,56 @@ function getPetWindowOptions(initialPosition, windowSize) {
   return options;
 }
 
+function attachFullnessWindow(owner) {
+  owner.webContents.setWindowOpenHandler(({ url, features }) => {
+    if (url !== 'about:blank' || features !== 'popup,comtriever-fullness=1' || owner !== petWindow
+        || !owner.isVisible() || effectiveAppearance() !== 'sunny') return { action: 'deny' };
+    return { action: 'allow', overrideBrowserWindowOptions: {
+      ...getPetWindowOptions(owner.getContentBounds(), { width: 128, height: 128 }),
+      title: '배부름', backgroundColor: '#00000000', roundedCorners: false,
+      webPreferences: { sandbox: true, contextIsolation: true },
+    } };
+  });
+  owner.webContents.on('did-create-window', (window) => {
+    const bounds = owner.getContentBounds();
+    const body = bodyReport?.skin === 'sunny' && bodyReport.width === bounds.width ? bodyReport : null;
+    // Sample the hindquarters once so pose changes and turns cannot move the meter.
+    const rear = body ? (body.flip ? body.right + 25 : body.left - 25) : bounds.width * .22;
+    const top = body ? body.top + (body.bottom - body.top) * .52 : bounds.height * .58;
+    const followOwner = () => {
+      const current = owner.getContentBounds();
+      const area = screen.getDisplayMatching(current).workArea;
+      // The visible meter is 42 × 75 inside a 128pt transparent surface.
+      const cx = clamp(current.x + rear, area.x + 25, area.x + area.width - 25);
+      const cy = clamp(current.y + top + 37.5, area.y + 42, area.y + area.height - 42);
+      const x = Math.round(cx - 64) || 0, y = Math.round(cy - 64) || 0;
+      const [currentX, currentY] = window.getPosition();
+      if (currentX !== x || currentY !== y) window.setPosition(x, y, false);
+    };
+    fullnessWindow = window;
+    window.setIgnoreMouseEvents(true);
+    setPetLevel(window, appliedPetWindowFloating);
+    if (state.displayMode === 'alwaysOnTop') window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+    owner.on('move', followOwner);
+    owner.on('resize', followOwner);
+    followOwner();
+    window.showInactive();
+    window.once('closed', () => {
+      owner.off('move', followOwner);
+      owner.off('resize', followOwner);
+      if (fullnessWindow === window) fullnessWindow = null;
+    });
+  });
+  owner.on('hide', () => { if (isUsableWindow(fullnessWindow)) fullnessWindow.hide(); });
+}
+
 function createPetWindow({ restorePerch = false } = {}) {
-  const display = screen.getPrimaryDisplay();
-  const workArea = display.workArea;
+  if (!state.adopted || isUsableWindow(petWindow)) return;
   const windowSize = getPetWindowSize();
+  const saved = state.petPosition;
+  const display = saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)
+    ? screen.getDisplayMatching({ x: saved.x, y: saved.y, ...windowSize }) : screen.getPrimaryDisplay();
+  const workArea = display.workArea;
   const initialPosition = clampWindowPosition(
     state.petPosition?.x ?? workArea.x + Math.round(workArea.width * 0.62),
     state.petPosition?.y ?? workArea.y + Math.round(workArea.height * 0.68),
@@ -256,18 +327,23 @@ function createPetWindow({ restorePerch = false } = {}) {
     workArea,
   );
 
+  bodyReport = null;
   const options = getPetWindowOptions(initialPosition, windowSize);
   petWindow = new BrowserWindow(options);
+  windowAppearance = effectiveAppearance();
   petWindowUsesPanel = options.type === 'panel';
   appliedPetWindowFloating = null;
   const createdPetWindow = petWindow;
 
   attachPetMouse(createdPetWindow, screen, ipcMain);
+  attachFullnessWindow(createdPetWindow);
+  createdPetWindow.webContents.on('did-finish-load', () => sendToWindow(createdPetWindow, 'pet:fileDrag', nativeFileDrag));
   createdPetWindow.loadFile(path.join(__dirname, 'pet.html'));
   createdPetWindow.on('closed', () => {
     companion?.stop({ silent: true });
     perch?.detach();
     windowSurfaces?.stop();
+    interactionMonitor?.stop();
     stopCursorProximityWatcher();
     stopSendHomeAnimation();
     stopWander();
@@ -346,10 +422,15 @@ function hidePetWindow() {
 function loadState() {
   stateFilePath = path.join(app.getPath('userData'), 'state.json');
   try {
-    const parsedState = JSON.parse(fs.readFileSync(stateFilePath, 'utf8'));
+    const saved = JSON.parse(fs.readFileSync(stateFilePath, 'utf8'));
+    // The adoption release starts one new profile on existing installations.
+    const parsedState = saved?.profileVersion === DEFAULT_STATE.profileVersion ? saved : {};
     state = {
       ...DEFAULT_STATE,
       ...parsedState,
+      petName: validName(parsedState.petName) || '',
+      adopted: parsedState.adopted === true && Boolean(validName(parsedState.petName)),
+      appearance: parsedState.appearance === 'sunny' ? 'sunny' : 'pixel',
       displayMode: ['alwaysOnTop', 'desktopOnly'].includes(parsedState.displayMode)
         ? parsedState.displayMode
         : DEFAULT_STATE.displayMode,
@@ -368,10 +449,11 @@ function loadState() {
   }
   state.progress = model.normalizeProgress(state.progress);
   setPetVisible(state.petVisible !== false);
+  if (!state.adopted) model.setFullnessPaused(state.progress, true);
   state.reminders = model.normalizeReminders(state.reminders);
   // These interactions are built in now; discard legacy opt-out preferences.
   for (const key of ['throwEnabled', 'smoothMotion', 'heldReactions']) delete state[key];
-  for (const key of ['windowWalking', 'welcomeBack']) state[key] = typeof state[key] === 'boolean' ? state[key] : true;
+  for (const key of ['windowWalking', 'welcomeBack', 'typingAvoidance']) state[key] = typeof state[key] === 'boolean' ? state[key] : true;
   saveState();
 }
 
@@ -395,12 +477,17 @@ function setPetVisible(visible) {
 }
 
 function normalizeStateForRenderer() {
+  const petSizePx = getPetArtSize();
   return {
+    adopted: state.adopted, petName: state.petName, appearance: effectiveAppearance(), sunnyAvailable: Boolean(sunny),
+    sunnyPhotoHost: sunny?.photoHost,
+    sunnyGreetFrames: sunny?.clips.greet.frames.length ?? 0, sunnyRestFrame: sunny?.asleep ?? 0,
+    petSizePx, petBottom: groundInset(petSizePx, effectiveAppearance()) - petSizePx * 0.09,
     petVisible: state.petVisible,
     displayMode: state.displayMode,
     petPosition: state.petPosition,
     petSize: state.petSize,
-    wanderEnabled: state.wanderEnabled,
+    wanderEnabled: state.wanderEnabled, typingAvoidance: state.typingAvoidance, typingPermission,
     launchAtLogin: state.launchAtLogin,
     windowWalking: state.windowWalking,
     welcomeBack: state.welcomeBack,
@@ -409,6 +496,48 @@ function normalizeStateForRenderer() {
     reminders: state.reminders,
     activity: companion?.activity ?? '',
   };
+}
+
+function validName(value) {
+  if (typeof value !== 'string') return '';
+  const name = value.trim();
+  return name && !/[\r\n\t]/u.test(name) && [...nameSegments.segment(name)].length <= 20 ? name : '';
+}
+
+function effectiveAppearance() {
+  return state.appearance === 'sunny' && sunny ? 'sunny' : 'pixel';
+}
+
+function saveProfile(input) {
+  const name = validName(input?.name);
+  const appearance = input?.appearance;
+  if (!name) {
+    const hasText = typeof input?.name === 'string' && input.name.trim();
+    return { ok: false, field: 'name', message: hasText ? '이름을 1~20자로 입력해 주세요.' : '강아지 이름을 입력해 주세요.' };
+  }
+  if (appearance !== 'pixel' && !(appearance === 'sunny' && sunny)) return { ok: false, message: '실제 모습을 불러오려면 Bisqit 앱을 선택해 주세요.' };
+  const previous = state;
+  state = { ...state, petName: name, appearance, adopted: true };
+  if (!previous.adopted) {
+    state.progress = model.normalizeProgress();
+    setPetVisible(true);
+  }
+  if (!saveState()) {
+    state = previous;
+    return { ok: false, message: '저장하지 못했어요. 다시 시도해 주세요.' };
+  }
+  if (!previous.adopted) {
+    createPetWindow();
+    companion.start();
+    applyLaunchAtLoginSetting();
+  } else if (previous.appearance !== appearance) {
+    sunnySeat = undefined;
+    if (isWandering) stopWander({ notifyRenderer: true, reschedule: true });
+    resizePetWindow();
+    saveState();
+  }
+  broadcastState();
+  return { ok: true, state: normalizeStateForRenderer() };
 }
 
 function applyLaunchAtLoginSetting() {
@@ -430,6 +559,17 @@ function showPetAfterLoginLaunch() {
   saveState();
 }
 
+function setPetLevel(win, floating) {
+  if (floating) win.setAlwaysOnTop(true, 'floating');
+  else if (process.platform === 'darwin') {
+    // setAlwaysOnTop(false) keeps the pet in front of other normal windows.
+    // Electron requires flag=true to honor relativeLevel; -1 is below apps,
+    // above the desktop. Its isAlwaysOnTop() also returns true for this level,
+    // so cache the intended presentation instead of using that boolean.
+    win.setAlwaysOnTop(true, 'normal', -1);
+  } else win.setAlwaysOnTop(false);
+}
+
 function syncPetWindowLevel() {
   if (!isUsableWindow(petWindow)) return;
   // Never overwrite the user's saved mode for this temporary presentation.
@@ -440,14 +580,8 @@ function syncPetWindowLevel() {
     && Boolean(perch?.current || petDrag);
   const floating = alwaysOnTop || onWindow;
   if (appliedPetWindowFloating !== floating) {
-    if (floating) petWindow.setAlwaysOnTop(true, 'floating');
-    else if (process.platform === 'darwin') {
-      // setAlwaysOnTop(false) keeps the pet in front of other normal windows.
-      // Electron requires flag=true to honor relativeLevel; -1 is below apps,
-      // above the desktop. Its isAlwaysOnTop() also returns true for this level,
-      // so cache the intended presentation instead of using that boolean.
-      petWindow.setAlwaysOnTop(true, 'normal', -1);
-    } else petWindow.setAlwaysOnTop(false);
+    setPetLevel(petWindow, floating);
+    if (isUsableWindow(fullnessWindow)) setPetLevel(fullnessWindow, floating);
     appliedPetWindowFloating = floating;
   }
   // Temporary elevation belongs to the current desktop, like the support window.
@@ -1011,24 +1145,12 @@ function setPetSize(petSize) {
 
   stopSendHomeAnimation();
   stopWander({ notifyRenderer: true });
-  const currentBounds = petWindow?.getBounds();
   state.petSize = petSize;
-
-  if (petWindow && currentBounds) {
-    const nextSize = getPetWindowSize();
-    const nextPosition = getResizedPetPosition(currentBounds, nextSize);
-    petWindow.setBounds({
-      x: nextPosition.x,
-      y: nextPosition.y,
-      width: nextSize.width,
-      height: nextSize.height,
-    }, false);
-    state.petPosition = nextPosition;
-  }
+  resizePetWindow();
 
   saveState();
   broadcastState();
-  if (supported) companion.drop({ vx: 0, vy: 0 });
+  if (supported && !perch.nearby()) companion.drop({ vx: 0, vy: 0 });
   scheduleWander();
 }
 
@@ -1058,6 +1180,7 @@ function setLaunchAtLogin(launchAtLogin) {
 }
 
 function callPetBack() {
+  if (!state.adopted) return openSettingsWindow();
   companion?.stop();
   perch?.detach();
   pendingWelcome = null;
@@ -1085,6 +1208,7 @@ function callPetBack() {
 
 function sendPetHome() {
   if (!petWindow || !state.petVisible) return;
+  const needsHomeTransition = isSleeping || isWandering || companion?.busy || rendererActivity !== 'idle';
   companion?.stop();
   perch?.detach();
   pendingWelcome = null;
@@ -1098,17 +1222,30 @@ function sendPetHome() {
   const display = screen.getDisplayMatching(currentBounds);
   const workArea = display.workArea;
   const home = chooseHomePosition(currentBounds, workArea);
-  sendToPet('pet:goingHome', { direction: home.x < currentBounds.x ? 'left' : 'right' });
+  const distance = Math.hypot(home.x - currentBounds.x, home.y - currentBounds.y);
+  const gait = planSunnyTravel(distance, Infinity, 1.6, true);
+  // When the door is already within a few steps, disappear on arrival. A full
+  // rise, walk and sit would carry the paws past the edge of the screen.
+  if (gait && gait.distance > distance + getPetArtSize() / ART_WIDTH * 2) {
+    const arrival = gait.frames.findIndex(frame => frame.distance >= distance);
+    gait.durationMs = gait.frames[arrival + 1]?.at ?? gait.durationMs;
+    gait.frames.length = arrival + 1;
+    gait.distance = distance;
+  }
+  // A command from sleep or another action has a stationary lead before the first travelling frame.
+  if (gait && needsHomeTransition) gait.startedAt += 900;
+  sendToPet('pet:goingHome', { direction: home.x < currentBounds.x ? 'left' : 'right', gait });
 
-  const durationMs = 1500;
+  const durationMs = gait?.durationMs ?? 1500;
   const frameMs = 16;
-  const startedAt = performance.now();
+  const startedAt = gait ? gait.startedAt : performance.now();
   const startX = currentBounds.x;
   const startY = currentBounds.y;
 
   sendHomeTimer = setInterval(() => {
-    const progress = Math.min(1, (performance.now() - startedAt) / durationMs);
-    const eased = 1 - Math.pow(1 - progress, 3);
+    const elapsed = (gait ? Date.now() : performance.now()) - startedAt;
+    const progress = clamp(elapsed / durationMs, 0, 1);
+    const eased = gait ? Math.min(1, distanceAt(gait, elapsed) / (gait.distance || 1)) : 1 - Math.pow(1 - progress, 3);
     const x = Math.round(startX + (home.x - startX) * eased);
     const y = Math.round(startY + (home.y - startY) * eased);
     movePetWindow(x, y);
@@ -1127,12 +1264,13 @@ function sendPetHome() {
 }
 
 function chooseHomePosition(bounds, workArea) {
+  const limits = petScreenLimits(bounds, workArea, true);
   const leftHome = {
-    x: workArea.x + PET_EDGE_MARGIN_PX,
+    x: limits.left + PET_EDGE_MARGIN_PX,
     y: workArea.y + workArea.height - bounds.height - 18,
   };
   const rightHome = {
-    x: workArea.x + workArea.width - bounds.width - PET_EDGE_MARGIN_PX,
+    x: limits.right - PET_EDGE_MARGIN_PX,
     y: workArea.y + workArea.height - bounds.height - 18,
   };
 
@@ -1156,60 +1294,112 @@ function scheduleWander() {
   wanderTimer = setTimeout(startWander, randomInt(WANDER_DELAY_MIN_MS, WANDER_DELAY_MAX_MS));
 }
 
-function startWander() {
+function planSunnyTravel(distance, room, rate, reach = false) {
+  if (effectiveAppearance() !== 'sunny' || !sunny?.gait) return null;
+  const gait = buildGait(sunny.gait, { artWidth: getPetArtSize(), distance, room, seat: sunnySeat, rate, reach });
+  if (gait) gait.startedAt = Date.now();
+  return gait;
+}
+
+function startWander(avoid) {
+  const dodging = Boolean(avoid);
+  clearTimeout(wanderTimer);
   wanderTimer = null;
 
-  if (!canWanderNow()) {
+  if (!canWanderNow({ dodging, allowCurrentWander: dodging })) {
     scheduleWander();
     return;
   }
 
   const currentBounds = petWindow.getBounds();
-  const display = screen.getDisplayMatching(currentBounds);
-  const workArea = display.workArea;
+  const workArea = screen.getDisplayMatching(currentBounds).workArea;
   const support = perch?.current;
-  const platformLimits = perch?.limits();
-  const minX = platformLimits?.left ?? workArea.x + PET_EDGE_MARGIN_PX;
-  const maxX = platformLimits?.right ?? workArea.x + workArea.width - currentBounds.width - PET_EDGE_MARGIN_PX;
-  if (maxX <= minX) return;
-  const distance = getRandomWanderDistance(minX, maxX, currentBounds);
-  const direction = chooseWanderDirection(currentBounds.x, distance, minX, maxX);
-  const targetX = clamp(currentBounds.x + direction * distance, minX, maxX);
+  const native = effectiveAppearance() === 'sunny' && sunny?.gait;
+  const artWidth = native ? getPetArtSize() : 0;
+  const platformLimits = native ? walkingLimits(support, perch?.limits(), artWidth) : perch?.limits();
+  const limits = petScreenLimits(currentBounds, workArea, true);
+  const minX = platformLimits?.left ?? limits.left + PET_EDGE_MARGIN_PX;
+  const maxX = platformLimits?.right ?? limits.right - PET_EDGE_MARGIN_PX;
+  if (maxX <= minX && !dodging) return scheduleWander();
+  let direction, targetX;
+  if (dodging) {
+    const mirrorAxis = 30 + getPetArtSize() / 2;
+    const forwardLeft = native ? 30 + artWidth * .25
+      : bodyReport.flip ? 2 * mirrorAxis - bodyReport.right : bodyReport.left;
+    const options = dodgeOptions(currentBounds.x, forwardLeft, 2 * mirrorAxis - forwardLeft, avoid, { left: minX, right: maxX });
+    if (!options.length) {
+      if (support) companion.drop({ vx: 0, vy: 0 }, false, true);
+      return;
+    }
+    ({ direction, x: targetX } = options[0]);
+  } else {
+    const scale = native ? artWidth / ART_WIDTH : 1;
+    const minDistance = native ? (native.riseDistance + native.sitDistance + 20) * scale : WANDER_DISTANCE_MIN_PX;
+    const maxDistance = native ? minDistance + 100 * scale : WANDER_DISTANCE_MAX_PX;
+    const distance = getRandomWanderDistance(minX, maxX, currentBounds, minDistance, maxDistance);
+    direction = chooseWanderDirection(currentBounds.x, distance, minX, maxX);
+    targetX = clamp(currentBounds.x + direction * distance, minX, maxX);
+    if (typingZone && Date.now() < typingZone.until && bodyReport) {
+      const swept = screenBody(currentBounds);
+      swept.x = Math.min(swept.x, targetX + bodyReport.left);
+      swept.width += Math.abs(currentBounds.x - targetX);
+      if (overlapsTyping(swept, typingZone.target)) return scheduleWander();
+    }
+  }
 
   if (targetX === currentBounds.x) {
     scheduleWander();
     return;
   }
 
-  const durationMs = randomInt(WANDER_DURATION_MIN_MS, WANDER_DURATION_MAX_MS);
+  const room = direction > 0 ? maxX - currentBounds.x : currentBounds.x - minX;
+  const gait = native && planSunnyTravel(Math.abs(targetX - currentBounds.x), room, dodging ? 1.7 : 1, dodging);
+  if (native && !gait && !dodging) {
+    scheduleWander();
+    return;
+  }
+  const durationMs = gait?.durationMs ?? (dodging ? Math.max(350, Math.abs(targetX - currentBounds.x) * 5) : randomInt(WANDER_DURATION_MIN_MS, WANDER_DURATION_MAX_MS));
   const frameMs = 16;
-  const startedAt = performance.now();
+  const riseMs = dodging ? 220 : 650;
+  const startedAt = gait ? gait.startedAt : performance.now() + riseMs;
   const startX = currentBounds.x;
   const startY = currentBounds.y;
   const supportStartX = support?.windowX ?? 0;
 
   isWandering = true;
+  dodgeWalking = dodging;
   lastWanderDirection = targetX < startX ? -1 : 1;
-  sendToPet('pet:wanderStarted', { direction: targetX < startX ? 'left' : 'right', speed: Math.abs(targetX - startX) / (durationMs / 1000) });
+  sendToPet('pet:wanderStarted', { riseMs, direction: targetX < startX ? 'left' : 'right', speed: Math.abs(targetX - startX) / (durationMs / 1000), gait });
 
   wanderMoveTimer = setInterval(() => {
-    if (!canWanderNow({ allowCurrentWander: true })) {
+    if (!canWanderNow({ allowCurrentWander: true, dodging })) {
       stopWander({ notifyRenderer: true });
       return;
     }
 
-    const progress = Math.min(1, (performance.now() - startedAt) / durationMs);
+    const elapsed = (gait ? Date.now() : performance.now()) - startedAt;
+    const progress = clamp(elapsed / durationMs, 0, 1);
     const eased = progress < 0.5
       ? 2 * progress * progress
       : 1 - Math.pow(-2 * progress + 2, 2) / 2;
     if (support && perch?.current?.id !== support.id) return stopWander({ notifyRenderer: true });
     const shiftX = support ? perch.current.windowX - supportStartX : 0;
-    const x = startX + shiftX + (targetX - startX) * eased;
-    const currentLimits = perch?.limits();
-    movePetWindow(currentLimits ? clamp(x, currentLimits.left, currentLimits.right) : x, currentLimits?.y ?? startY);
+    const x = startX + shiftX + (gait ? lastWanderDirection * distanceAt(gait, elapsed) : (targetX - startX) * eased);
+    const currentLimits = gait ? walkingLimits(perch?.current, perch?.limits(), artWidth) : perch?.limits();
+    // A seated dog may begin closer to an edge than a walking dog. Let it
+    // move inward from that position without snapping the window at takeoff.
+    if (currentLimits) {
+      const left = gait ? Math.min(currentLimits.left, startX + shiftX) : currentLimits.left;
+      const right = gait ? Math.max(currentLimits.right, startX + shiftX) : currentLimits.right;
+      movePetWindow(clamp(x, left, right), currentLimits.y);
+      if (gait && (x < left - 1 || x > right + 1)) {
+        stopWander({ notifyRenderer: true, reschedule: true, save: true });
+        return;
+      }
+    } else movePetWindow(x, startY);
 
     if (progress >= 1) {
-      stopWander({ notifyRenderer: true, reschedule: true, save: true });
+      stopWander({ notifyRenderer: true, reschedule: true, settled: Boolean(gait), save: true });
     }
   }, frameMs);
 }
@@ -1222,10 +1412,11 @@ function stopWander(options = {}) {
   wanderMoveTimer = null;
 
   const wasWandering = isWandering;
+  dodgeWalking = false;
   isWandering = false;
 
   if (wasWandering && options.notifyRenderer) {
-    sendToPet('pet:wanderEnded');
+    sendToPet('pet:wanderEnded', Boolean(options.reschedule && !options.settled));
   }
 
   if (wasWandering && options.save) {
@@ -1239,7 +1430,7 @@ function stopWander(options = {}) {
 
 function canWanderNow(options = {}) {
   if (companion?.busy || (rendererActivity !== 'idle' && !(options.allowCurrentWander && rendererActivity === 'walk'))) return false;
-  if (state.wanderEnabled === false) return false;
+  if (options.dodging ? !state.typingAvoidance : !state.wanderEnabled) return false;
   if (!petWindow || !state.petVisible || sendHomeTimer || isSleeping || petDrag) return false;
   if (isWandering && !options.allowCurrentWander) return false;
   if (state.displayMode === 'desktopOnly' && !petWindow.isVisible()) return false;
@@ -1275,12 +1466,12 @@ function markPetAwake() {
   if (wasSleeping) scheduleWander();
 }
 
-function getRandomWanderDistance(minX, maxX, bounds) {
+function getRandomWanderDistance(minX, maxX, bounds, min, max) {
   const availableLeft = Math.max(0, bounds.x - minX);
   const availableRight = Math.max(0, maxX - bounds.x);
   const maxAvailable = Math.max(availableLeft, availableRight);
-  const minDistance = Math.min(WANDER_DISTANCE_MIN_PX, maxAvailable);
-  const maxDistance = Math.max(minDistance, Math.min(WANDER_DISTANCE_MAX_PX, maxAvailable));
+  const minDistance = Math.min(min, maxAvailable);
+  const maxDistance = Math.max(minDistance, Math.min(max, maxAvailable));
   return randomInt(minDistance, maxDistance);
 }
 
@@ -1354,23 +1545,52 @@ function clampPetPosition(x, y, bounds, pointer) {
   return clampWindowPosition(x, y, bounds, display.workArea);
 }
 
-function getPetWindowSize() {
-  const config = PET_SIZE_OPTIONS[state.petSize] ?? PET_SIZE_OPTIONS[DEFAULT_STATE.petSize];
-  return { width: config.windowWidth, height: config.windowHeight };
+function getPetArtSize() {
+  const option = PET_SIZE_OPTIONS[state.petSize] ?? PET_SIZE_OPTIONS.medium;
+  if (effectiveAppearance() === 'pixel') return option.pixel;
+  // Bisqit places the 840px-wide pack in 140 design units and sizes the seated dog in points.
+  return Math.round(140 * screen.getPrimaryDisplay().bounds.height * option.sunnyFraction / sunny.seated);
 }
 
-function getResizedPetPosition(currentBounds, nextSize) {
-  const display = screen.getDisplayMatching(currentBounds);
-  const workArea = display.workArea;
-  const nextX = Math.round(currentBounds.x + (currentBounds.width - nextSize.width) / 2);
-  const nextY = Math.round(currentBounds.y + currentBounds.height - nextSize.height);
-  return clampWindowPosition(nextX, nextY, nextSize, workArea);
+function getPetWindowSize() {
+  const size = getPetArtSize();
+  const height = effectiveAppearance() === 'sunny' ? Math.ceil(size * 0.91 + groundInset(size, 'sunny') + 12) : size + 74;
+  return { width: size + 66, height };
+}
+
+function resizePetWindow() {
+  typingZone = null;
+  if (!isUsableWindow(petWindow)) return;
+  const current = petWindow.getBounds();
+  const next = getPetWindowSize();
+  const oldGround = groundInset(current.width - 66, windowAppearance);
+  windowAppearance = effectiveAppearance();
+  const newGround = groundInset(next.width - 66, windowAppearance);
+  const x = current.x + (current.width - next.width) / 2;
+  const y = current.y + current.height - next.height + newGround - oldGround;
+  const position = clampWindowPosition(x, y, next, screen.getDisplayMatching(current).workArea);
+  petWindow.setBounds({ ...position, ...next }, false);
+  state.petPosition = position;
+}
+
+// Transparent artboard margins may extend past a display. Keep the visible body inside.
+function petScreenLimits(bounds, workArea, walking = false) {
+  const limits = movementBounds(workArea, bounds.width, bounds.height);
+  if (effectiveAppearance() !== 'sunny') return limits;
+  const size = bounds.width - 66;
+  const measured = bodyReport?.skin === 'sunny' && bodyReport.width === bounds.width && !walking;
+  const left = measured ? bodyReport.left : 30 + size * .12;
+  const right = measured ? bodyReport.right : 30 + size * .88;
+  limits.left = Math.ceil(workArea.x - left + 8);
+  limits.right = Math.floor(workArea.x + workArea.width - right - 8);
+  return limits;
 }
 
 function clampWindowPosition(x, y, bounds, workArea) {
-  const minX = workArea.x;
+  const limits = petScreenLimits(bounds, workArea);
+  const minX = limits.left;
   const minY = workArea.y;
-  const maxX = Math.max(minX, workArea.x + workArea.width - bounds.width);
+  const maxX = limits.right;
   const maxY = Math.max(minY, workArea.y + workArea.height - bounds.height);
 
   return {
@@ -1406,7 +1626,8 @@ function randomChoice(items) {
 
 function movePetWindow(x, y) {
   if (!isUsableWindow(petWindow) || !Number.isFinite(x) || !Number.isFinite(y)) return;
-  const rounded = { x: Math.round(x), y: Math.round(y) };
+  // Crossing the desktop origin can round to -0, which Electron rejects as a native integer.
+  const rounded = { x: Math.round(x) || 0, y: Math.round(y) || 0 };
   const current = petWindow.getBounds();
   if (current.x !== rounded.x || current.y !== rounded.y) petWindow.setPosition(rounded.x, rounded.y, false);
   state.petPosition = rounded;
@@ -1429,17 +1650,15 @@ function reconcileDisplay() {
   stopSendHomeAnimation();
   stopWander({ notifyRenderer: true });
   if (!isUsableWindow(petWindow)) return;
-  const bounds = petWindow.getBounds();
-  const area = screen.getDisplayMatching(bounds).workArea;
-  const position = clampWindowPosition(bounds.x, bounds.y, bounds, area);
-  movePetWindow(position.x, position.y);
+  resizePetWindow();
   sendToPet('pet:companionEnd', { cancelPointer: true });
   saveState();
-  if (supported && state.petVisible) companion.drop({ vx: 0, vy: 0 });
+  broadcastState();
+  if (supported && state.petVisible && !perch.nearby()) companion.drop({ vx: 0, vy: 0 });
 }
 
 function canUseWindowSurfaces() {
-  return process.platform === 'darwin' && state.windowWalking && state.petVisible
+  return process.platform === 'darwin' && state.adopted && state.windowWalking && state.petVisible
     && !presence.locked && !presence.suspended && !quitting;
 }
 
@@ -1448,7 +1667,44 @@ function currentSurfaces() {
   return exposedSurfaces(windowSurfaces.windows, screen.getAllDisplays().map((d) => d.workArea));
 }
 
+function screenBody(bounds) {
+  return { x: bounds.x + bodyReport.left, y: bounds.y + bodyReport.top,
+    width: bodyReport.right - bodyReport.left, height: bodyReport.bottom - bodyReport.top };
+}
+
+function handleInteractionSample({ trusted, fileDrag, target }) {
+  if (typingPermission !== trusted) {
+    typingPermission = trusted;
+    sendToWindow(settingsWindow, 'state:changed', normalizeStateForRenderer());
+  }
+  if (nativeFileDrag !== fileDrag) {
+    nativeFileDrag = fileDrag;
+    sendToPet('pet:fileDrag', fileDrag);
+  }
+  if (!trusted || !target || ![target.x, target.y, target.width, target.height].every(Number.isFinite)
+      || !state.typingAvoidance || !state.petVisible || presence.locked || presence.suspended) return;
+  typingZone = { target, until: Date.now() + 1600 };
+  if (dodgeWalking || !isUsableWindow(petWindow) || !petWindow.isVisible() || !bodyReport
+      || !canWanderNow({ allowCurrentWander: true, dodging: true })) return;
+  const bounds = petWindow.getContentBounds();
+  if (bodyReport.width !== bounds.width || !overlapsTyping(screenBody(bounds), target)) return;
+  if (isWandering) stopWander({ notifyRenderer: true });
+  startWander(target);
+}
+
 function syncWindowTracking() {
+  if (interactionMonitor) {
+    interactionMonitor.typing = state.typingAvoidance;
+    if (!quitting && state.adopted && state.petVisible && isUsableWindow(petWindow)
+        && !presence.suspended && !presence.locked && (state.typingAvoidance || effectiveAppearance() === 'sunny')
+        && process.env.COMTRIEVER_TEST_MODE !== '1') interactionMonitor.start();
+    else if (interactionMonitor.timer) {
+      interactionMonitor.stop();
+      nativeFileDrag = false;
+      typingZone = null;
+      sendToPet('pet:fileDrag', false);
+    }
+  }
   if (!windowSurfaces) return;
   if (canUseWindowSurfaces() && (process.env.COMTRIEVER_TEST_MODE !== '1' || process.env.COMTRIEVER_TEST_SURFACES === '1')) {
     if (windowSurfaces.status === 'off') windowSurfaces.start();
@@ -1498,13 +1754,33 @@ const hasInstanceLock = app.requestSingleInstanceLock();
 if (!hasInstanceLock) app.quit();
 app.on('second-instance', openSettingsWindow);
 
+function sunnyFrameForURL(source, walking = false) {
+  const url = new URL(source);
+  const match = /^\/([A-Za-z]+)\/(\d+)$/.exec(url.pathname);
+  if (!sunny || url.protocol !== 'retriever-art:' || !match) return null;
+  const forPet = url.hostname === sunny.photoHost;
+  if (!forPet && url.hostname !== 'sunny') return null;
+  const body = url.searchParams.get('body');
+  return packedFrame(sunny, match[1], Number(match[2]), body === null ? undefined : Number(body), forPet && walking);
+}
+
 app.whenReady().then(() => {
   if (!hasInstanceLock) return;
   app.setName('Comtriever');
+  sunnyCachePath = path.join(app.getPath('userData'), 'retrievers', 'sunny.pack');
+  sunny = loadSunny(sunnyCachePath);
+  protocol.handle('retriever-art', async (request) => {
+    try {
+      const frame = await sunnyFrameForURL(request.url);
+      if (frame) return new Response(frame.png, { headers: { 'Content-Type': 'image/png', 'Access-Control-Allow-Origin': '*' } });
+    } catch { /* Skip damaged individual frames without interrupting the current pose. */ }
+    return new Response(null, { status: 404 });
+  });
   loadState();
   windowSurfaces = new WindowSurfaces(app.isPackaged
     ? path.join(process.resourcesPath, 'native', 'window-surfaces')
     : path.join(__dirname, '../build/native/window-surfaces'));
+  interactionMonitor = new InteractionMonitor(windowSurfaces.executable, handleInteractionSample);
   windowSurfaces.on('change', () => {
     if (lastSurfaceStatus !== windowSurfaces.status) {
       lastSurfaceStatus = windowSurfaces.status;
@@ -1513,7 +1789,9 @@ app.whenReady().then(() => {
   });
   companion = new CompanionController({
     pet: () => petWindow, state: () => state,
-    petSize: () => PET_SIZE_OPTIONS[state.petSize].petSize,
+    petSize: getPetArtSize,
+    appearance: effectiveAppearance,
+    createChaseGait: () => effectiveAppearance() === 'sunny' ? createChaseGait(sunny?.gait, getPetArtSize()) : null,
     blocked: () => Boolean(petDrag || ['file', 'held'].includes(rendererActivity) || presence.locked || presence.suspended),
     interrupt: stopPetMotionForInteraction, resume: scheduleWander,
     move: movePetWindow, send: sendToPet, save: saveState, broadcast: broadcastState,
@@ -1521,21 +1799,24 @@ app.whenReady().then(() => {
     surfaces: currentSurfaces, detachSupport: () => perch?.detach(), attachSupport: (surface) => perch.attach(surface),
   });
   perch = new WindowPerch({
+    appearance: effectiveAppearance,
     tracker: windowSurfaces, enabled: canUseWindowSurfaces, surfaces: currentSurfaces,
     bounds: () => isUsableWindow(petWindow) ? petWindow.getBounds() : null,
-    petSize: () => PET_SIZE_OPTIONS[state.petSize].petSize,
-    screenBounds: (b) => movementBounds(screen.getDisplayMatching(b).workArea, b.width, b.height),
+    petSize: getPetArtSize,
+    screenBounds: (b) => petScreenLimits(b, screen.getDisplayMatching(b).workArea),
     blocked: () => Boolean(petDrag || companion.busy || sendHomeTimer || ['file', 'held'].includes(rendererActivity) || presence.locked || presence.suspended || windowSurfaces.status === 'starting'),
     move: movePetWindow, send: sendToPet, save: saveState,
     supportChanged: syncPetWindowLevel,
     interruptWander: () => stopWander({ notifyRenderer: true }), fall: () => companion.drop({ vx: 0, vy: 0 }),
   });
-  showPetAfterLoginLaunch();
-  applyLaunchAtLoginSetting();
   createTray();
   createSettingsWindow();
-  createPetWindow();
-  companion.start();
+  if (state.adopted) {
+    showPetAfterLoginLaunch();
+    applyLaunchAtLoginSetting();
+    createPetWindow();
+    companion.start();
+  }
   screen.on('display-removed', reconcileDisplay);
   screen.on('display-metrics-changed', reconcileDisplay);
   powerMonitor.on('suspend', () => pausePresence('suspended'));
@@ -1553,6 +1834,7 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   quitting = true;
+  interactionMonitor?.stop();
   perch?.dispose();
   windowSurfaces?.stop();
   companion?.dispose();
@@ -1570,9 +1852,26 @@ app.on('window-all-closed', () => {
 });
 
 ipcMain.handle('state:get', () => normalizeStateForRenderer());
-ipcMain.handle('assets:getRetrieverManifest', () => {
-  const manifestPath = path.join(__dirname, 'assets', 'retriever', 'manifest.json');
-  return JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+ipcMain.handle('assets:getRetrieverManifest', (_event, skin) =>
+  (skin ?? effectiveAppearance()) === 'sunny' && sunny ? sunnyManifest(sunny) : pixelManifest());
+ipcMain.handle('assets:getFrameInfo', async (event, source, walking) => {
+  if (event.sender !== petWindow?.webContents || typeof source !== 'string') return null;
+  if (!source.startsWith('retriever-art:')) return packagedFrame(source);
+  const frame = await sunnyFrameForURL(source, walking === true);
+  if (walking === true) return frame;
+  return frame && { geometry: frame.geometry, mask: frame.mask };
+});
+ipcMain.handle('profile:save', (event, input) => event.sender === settingsWindow?.webContents && saveProfile(input));
+ipcMain.handle('profile:importSunny', async (event) => {
+  if (event.sender !== settingsWindow?.webContents) return { ok: false };
+  const result = await dialog.showOpenDialog(settingsWindow, { title: 'Bisqit 앱 선택', properties: ['openFile'], filters: [{ name: 'Mac 앱', extensions: ['app'] }] });
+  if (result.canceled) return { canceled: true };
+  try {
+    sunny = importSunny(result.filePaths[0], sunnyCachePath);
+    resizePetWindow();
+    broadcastState();
+    return { ok: true };
+  } catch { return { ok: false, message: '선택한 앱에서 실제 모습을 찾지 못했어요. Bisqit 앱을 선택해 주세요.' }; }
 });
 ipcMain.handle('fileDrop:inspect', (_event, paths) => inspectDroppedItems(paths));
 ipcMain.handle('fileDrop:open', (_event, itemPath) => openDroppedItem(itemPath));
@@ -1589,6 +1888,20 @@ ipcMain.on('pet:interruptMotion', stopPetMotionForInteraction);
 ipcMain.on('pet:sleepStarted', handlePetSleepStarted);
 ipcMain.on('pet:awake', markPetAwake);
 ipcMain.on('pet:idleReady', handlePetIdleReady);
+ipcMain.on('settings:typingPermission', (event) => {
+  if (event.sender !== settingsWindow?.webContents || process.platform !== 'darwin') return;
+  require('electron').systemPreferences.isTrustedAccessibilityClient(true);
+  shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility').catch(() => {});
+});
+ipcMain.on('pet:body', (event, body) => {
+  if (event.sender !== petWindow?.webContents || body?.skin !== effectiveAppearance()
+      || ![body.width, body.left, body.right, body.top, body.bottom].every(Number.isFinite)
+      || body.right <= body.left || body.bottom <= body.top) return;
+  bodyReport = body;
+});
+ipcMain.on('pet:sunnySeat', (event, index) => {
+  if (event.sender === petWindow?.webContents && Number.isInteger(index) && index >= 0 && index < sunny?.gait?.sitCount) sunnySeat = index;
+});
 ipcMain.on('pet:dragStart', (_event, pointer) => handlePetDragStart(pointer));
 ipcMain.on('pet:dragMove', (_event, pointer) => handlePetDragMove(pointer));
 ipcMain.on('pet:dragEnd', (_event, pointer) => handlePetDragEnd(pointer));
@@ -1606,15 +1919,22 @@ ipcMain.on('pet:activity', (event, activity) => {
 });
 ipcMain.handle('companion:play', (_event, kind) => companion.startPlay(kind));
 ipcMain.on('companion:stop', stopCompanionActivity);
+ipcMain.on('companion:ballMuzzle', (event, payload) => {
+  if (payload && event.sender === petWindow?.webContents) companion?.setBallMuzzle(payload.catchId, payload.point, event.sender);
+});
 ipcMain.on('companion:pet', (event, region) => {
   if (event.sender !== petWindow?.webContents || !['head', 'body', 'belly'].includes(region) || companion.busy) return;
   const xp = model.reward(state.progress, 'pet');
-  if (xp) { saveState(); broadcastState(); sendToPet('pet:bondReward', { xp }); }
+  if (xp) { saveState(); broadcastState(); sendToPet('pet:bondReward', { xp, source: 'stroke' }); }
 });
 ipcMain.on('companion:option', (_event, payload) => {
   const { key, value } = payload ?? {};
-  if (!['windowWalking', 'welcomeBack'].includes(key) || typeof value !== 'boolean') return;
+  if (!['windowWalking', 'welcomeBack', 'typingAvoidance'].includes(key) || typeof value !== 'boolean') return;
   state[key] = value;
+  if (key === 'typingAvoidance' && !value) {
+    typingZone = null;
+    if (dodgeWalking) stopWander({ notifyRenderer: true, reschedule: true, save: true });
+  }
   if (key === 'windowWalking' && !value && perch?.current) perch.loseSupport();
   if (key === 'welcomeBack' && !value) pendingWelcome = null;
   saveState();

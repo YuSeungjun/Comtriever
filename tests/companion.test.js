@@ -2,6 +2,39 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const model = require('../src/companion-model');
 const { stepBody, throwVelocity, movementBounds } = require('../src/physics');
+const { CompanionController } = require('../src/companion-controller');
+const { sunnyCatchX } = require('../src/retriever-art');
+
+test('Sunny approaches a settled ball with the catch pose facing it, including at both desktop edges', () => {
+  const size = 240, limits = { left: 0, right: 800 - size - 66 };
+  for (const [start, centerX, expectedSide] of [[10, 410, 'right'], [475, 410, 'left'], [150, 32, 'left'], [150, 768, 'right']]) {
+    const bounds = { x: start, y: 400, width: size + 66, height: 260 };
+    const session = { kind: 'ball', body: { x: centerX - 32, y: 600, vy: 0, settled: true }, stage: 'chase', rounds: 0 };
+    const events = [];
+    const progress = model.normalizeProgress({});
+    const gaitFrame = { clip: 'walk', index: 8 };
+    const controller = new CompanionController({
+      appearance: () => 'sunny', petSize: () => size, pet: () => ({ getContentBounds: () => bounds }),
+      createChaseGait: () => ({ currentFrame: () => gaitFrame, advance: () => ({ distance: 0.4, frame: null }) }),
+      state: () => ({ progress }), save() {}, broadcast() {},
+      move: x => { bounds.x = Math.round(x); }, send: (_name, payload) => events.push(payload),
+    });
+    controller.play = session;
+    for (let i = 0; i < 1500 && session.stage === 'chase'; i++) controller.chase(session, bounds, limits, 1 / 60);
+    assert.deepEqual(events[0].gaitFrame, gaitFrame, 'subpixel pack steps accumulate across native window rounding');
+    const caught = events.at(-1);
+    assert.equal(caught.phase, 'waiting');
+    assert.equal(caught.direction, expectedSide);
+    assert.equal(caught.catchPoint.x * bounds.width + bounds.x, centerX);
+    const facingRight = expectedSide === 'right';
+    const mouthX = facingRight ? sunnyCatchX : 1 - sunnyCatchX;
+    const transparentMargin = size * 108 / 840;
+    const target = Math.max(limits.left - 30 - transparentMargin,
+      Math.min(limits.right + 36 + transparentMargin, centerX - 30 - size * mouthX));
+    assert.ok(Math.abs(target - bounds.x) <= 5);
+    assert.equal(session.body.x + 32, centerX, 'ball waits in place for the displayed contact frame');
+  }
+});
 
 test('old and damaged saves migrate to usable progress and reminders', () => {
   const progress = model.normalizeProgress({ xp: -10, fullness: Infinity, counts: { pet: NaN } }, 1000);

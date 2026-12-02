@@ -3,19 +3,30 @@
 const { BrowserWindow, screen, Notification } = require('electron');
 const path = require('node:path');
 const model = require('./companion-model');
+const { sunnyCatchX } = require('./retriever-art');
 const { stepBody, throwVelocity, movementBounds } = require('./physics');
-const { footGeometry } = require('./surfaces');
+const { footGeometry, groundInset } = require('./surfaces');
 const HUNGRY_MESSAGE = '꼬르륵… 배고파! 간식 먹고 다시 놀자.';
 // macOS/Electron can paint small (64px) transparent windows opaque white.
 // Keep the physics body and artwork unchanged inside a larger native surface.
 const TOY_SIZE = 64;
 const TOY_WINDOW_SIZE = 128;
 const TOY_PADDING = (TOY_WINDOW_SIZE - TOY_SIZE) / 2;
+// The original 840px-wide walk footage has at least 108 transparent pixels
+// on either side; all four registered pickup poses fit inside that extent.
+const SUNNY_CHASE_MARGIN = 108 / 840;
+
+function pickupBounds(limits, width, size) {
+  const margin = size * SUNNY_CHASE_MARGIN;
+  return { ...limits, left: limits.left - 30 - margin, right: limits.right + (width - size - 30) + margin };
+}
 
 class CompanionController {
   constructor(host) {
     this.host = host;
     this.flight = null;
+    this.flightSequence = 0;
+    this.catchSequence = 0;
     this.suspendedFlight = false;
     this.play = null;
     this.timer = null;
@@ -42,14 +53,15 @@ class CompanionController {
     this.timer = setInterval(() => this.tick(), 16);
   }
 
-  drop(velocity) {
+  drop(velocity, playDrop = false, toFloor = false) {
     const pet = this.host.pet();
     if (!pet || pet.isDestroyed()) return;
     this.suspendedFlight = false;
     this.host.detachSupport();
     const bounds = pet.getBounds();
-    this.flight = { x: bounds.x, y: bounds.y, vx: velocity.vx, vy: velocity.vy };
-    this.host.send('pet:flight', { phase: 'start', vx: velocity.vx });
+    const flightId = ++this.flightSequence;
+    this.flight = { x: bounds.x, y: bounds.y, vx: velocity.vx, vy: velocity.vy, flightId, playDrop, toFloor };
+    this.host.send('pet:flight', { phase: 'start', flightId, playDrop, vx: velocity.vx, vy: velocity.vy });
     this.startTimer();
     this.host.broadcast();
   }
@@ -117,7 +129,7 @@ class CompanionController {
       stage: 'chase', startedAt: Date.now(), dragging: null, samples: [], angle: 0, rounds: 0, direction,
     };
     this.play = session;
-    this.host.send('pet:play', { phase: 'start', kind, direction: direction > 0 ? 'right' : 'left' });
+    this.host.send('pet:play', { phase: 'start', kind, gaitFrame: this.chaseGaitFor(session)?.currentFrame(), direction: direction > 0 ? 'right' : 'left' });
     this.host.broadcast();
     toy.on('closed', () => {
       if (this.play !== session) return;
@@ -140,7 +152,10 @@ class CompanionController {
     this.updateToy(session);
     toy.showInactive();
     // Bring a pet floating above the desktop down to the play surface first.
-    this.drop({ vx: 0, vy: 0 });
+    const current = pet.getBounds();
+    const floor = movementBounds(screen.getDisplayMatching(current).workArea, current.width, current.height).bottom;
+    if (Math.abs(current.y - floor) > 1) this.drop({ vx: 0, vy: 0 }, true);
+    else this.host.detachSupport();
     this.startTimer();
     return { ok: true, message: kind === 'snack' ? '간식을 던졌어요. 달려가서 먹을 거예요!' : '공을 주우면 그 자리에서 기다릴게요. 공을 잡아 다시 던져주세요!' };
   }
@@ -155,8 +170,11 @@ class CompanionController {
       session.dragging = { x: pointer.screenX - session.body.x, y: pointer.screenY - session.body.y };
       session.samples = [{ x: pointer.screenX, y: pointer.screenY, t: now }];
       session.body.vx = session.body.vy = 0;
+      session.chaseGait = undefined;
+      session.chaseX = undefined;
       if (session.kind === 'ball') {
         session.stage = 'aim';
+        session.muzzle = null;
         this.host.send('pet:play', { phase: 'aim', kind: 'ball' });
         this.host.broadcast();
       }
@@ -177,11 +195,37 @@ class CompanionController {
         session.stage = 'chase';
         session.startedAt = Date.now();
         session.direction = undefined;
-        if (session.kind === 'ball') this.host.send('pet:play', { phase: 'thrown', kind: 'ball' });
+        if (session.kind === 'ball') this.host.send('pet:play', { phase: 'thrown', kind: 'ball', gaitFrame: this.chaseGaitFor(session)?.currentFrame() });
         this.host.broadcast();
       }
     }
     this.updateToy(session);
+  }
+
+  setBallMuzzle(catchId, point, sender) {
+    const session = this.play;
+    const pet = this.host.pet();
+    if (!pet || pet.isDestroyed() || pet.webContents !== sender || this.host.appearance() !== 'sunny'
+        || session?.kind !== 'ball' || session.stage !== 'waiting' || session.catchId !== catchId
+        || !point || ![point.x, point.y].every((n) => Number.isFinite(n) && n >= 0 && n <= 1)) return;
+    session.muzzle = { x: point.x, y: point.y };
+    this.positionCarriedBall(session, pet);
+    this.updateToy(session);
+  }
+
+  positionCarriedBall(session, pet) {
+    if (this.host.appearance() === 'sunny') {
+      // Attach on the very frame the seated pose appears.
+      if (!session.muzzle) return;
+      const b = pet.getContentBounds();
+      session.body.x = b.x + b.width * session.muzzle.x - TOY_SIZE / 2;
+      session.body.y = b.y + b.height * session.muzzle.y - TOY_SIZE / 2;
+      return;
+    }
+    const b = pet.getBounds();
+    const size = this.host.petSize();
+    session.body.x = b.x + 30 + size * (session.direction > 0 ? 0.66 : 0.34) - TOY_SIZE / 2;
+    session.body.y = b.y + b.height - groundInset(size, 'pixel') - size * (0.57 - 0.09) - TOY_SIZE / 2;
   }
 
   updateToy(session) {
@@ -214,16 +258,34 @@ class CompanionController {
     const area = screen.getDisplayMatching(bounds).workArea;
     const limits = movementBounds(area, bounds.width, bounds.height);
     if (this.flight) {
-      this.flight = stepBody(this.flight, limits, dt, {
-        surfaces: this.play ? [] : this.host.surfaces(), foot: footGeometry(bounds, this.host.petSize()),
-      });
+      const { flightId, playDrop, vx: incomingVx, vy: incomingVy } = this.flight;
+      const appearance = this.host.appearance(), size = this.host.petSize();
+      // An edge placement may leave the transparent margin outside the display.
+      // Preserve that starting point on release while allowing travel back into view.
+      let flightLimits = limits;
+      if (appearance === 'sunny') {
+        flightLimits = pickupBounds(limits, bounds.width, size);
+        flightLimits.left = Math.min(flightLimits.left, bounds.x);
+        flightLimits.right = Math.max(flightLimits.right, bounds.x);
+      }
+      const contact = { surfaces: this.play || this.flight.toFloor ? [] : this.host.surfaces(),
+        foot: footGeometry(bounds, size, appearance), plantFeet: appearance === 'sunny' };
+      // Use the same collision geometry for the visual preparation and the actual landing,
+      // including a window ledge that catches the descending paws before the desktop.
+      if (contact.plantFeet && !this.flight.bracing && this.flight.vy >= 0
+          && stepBody(this.flight, flightLimits, 0.1, contact).settled) {
+        this.flight.bracing = true;
+        this.host.send('pet:flight', { phase: 'brace', flightId, playDrop });
+      }
+      this.flight = stepBody(this.flight, flightLimits, dt, contact);
       this.host.move(this.flight.x, this.flight.y);
-      if (this.flight.landed) this.host.send('pet:flight', { phase: 'bounce' });
+      const velocity = { flightId, playDrop, incomingVx, incomingVy, vx: this.flight.vx, vy: this.flight.vy };
+      if (this.flight.landed && !contact.plantFeet) this.host.send('pet:flight', { phase: 'bounce', ...velocity });
       if (this.flight.settled) {
         const support = this.flight.support;
         this.flight = null;
         if (support) this.host.attachSupport(support);
-        this.host.send('pet:flight', { phase: 'land', playing: Boolean(this.play), perched: Boolean(support) });
+        this.host.send('pet:flight', { phase: 'land', ...velocity, playing: Boolean(this.play), perched: Boolean(support) });
         if (!this.play) this.finish();
       }
     }
@@ -240,15 +302,7 @@ class CompanionController {
       }
       if (!this.flight && !session.dragging && session.stage === 'chase') this.chase(session, pet.getBounds(), limits, dt);
       if (this.play !== session) return;
-      if (session.stage === 'waiting') {
-        const b = pet.getBounds();
-        const size = this.host.petSize();
-        // Hold the ball at the seated muzzle, without moving from the catch.
-        const mouthX = 0.66;
-        const mouthY = 0.57;
-        session.body.x = b.x + 30 + size * (session.direction > 0 ? mouthX : 1 - mouthX) - 32;
-        session.body.y = b.y + b.height - 14 - size * mouthY - 32;
-      }
+      if (session.stage === 'waiting') this.positionCarriedBall(session, pet);
       session.angle += session.body.vx * dt;
       this.updateToy(session);
     }
@@ -258,30 +312,74 @@ class CompanionController {
     }
   }
 
+  chaseGaitFor(session) {
+    const appearance = this.host.appearance(), size = this.host.petSize();
+    if (session.chaseGait === undefined || session.chaseAppearance !== appearance || session.chaseSize !== size) {
+      session.chaseGait = this.host.createChaseGait?.() ?? null;
+      session.chaseX = undefined;
+      session.chaseAppearance = appearance;
+      session.chaseSize = size;
+    }
+    return session.chaseGait;
+  }
+
   chase(session, bounds, limits, dt) {
     const size = this.host.petSize();
-    const target = session.body.x + 32 - 30 - size * 0.5;
-    const targetX = Math.min(limits.right, Math.max(limits.left, target));
+    const appearance = this.host.appearance();
+    const centerX = session.body.x + TOY_SIZE / 2;
+    const centerDistance = centerX - (bounds.x + 30 + size * 0.5);
+    const facing = centerDistance >= 0 ? 1 : -1;
+    const sunnyBall = appearance === 'sunny' && session.kind === 'ball';
+    const contactX = sunnyBall ? sunnyCatchX : 0.5;
+    const contact = facing > 0 ? contactX : 1 - contactX;
+    const target = centerX - 30 - size * contact;
+    const { left, right } = sunnyBall ? pickupBounds(limits, bounds.width, size) : limits;
+    const targetX = Math.min(right, Math.max(left, target));
     const dx = targetX - bounds.x;
-    const direction = dx >= 0 ? 1 : -1;
-    if (Math.abs(dx) > 5) {
-      this.host.move(bounds.x + direction * Math.min(Math.abs(dx), 290 * dt), bounds.y);
-      if (direction !== session.direction) {
-        session.direction = direction;
-        this.host.send('pet:play', { phase: 'chase', kind: session.kind, direction: direction > 0 ? 'right' : 'left' });
+    const moving = Math.abs(dx) > 5;
+    let withinPickupHeight = session.body.y > bounds.y + bounds.height * 0.55;
+    if (sunnyBall) {
+      const pawY = bounds.y + bounds.height - groundInset(size, 'sunny');
+      withinPickupHeight = Math.abs(session.body.y + TOY_SIZE / 2 - pawY) <= 18;
+    }
+    if (!moving && Math.abs(centerDistance) <= size * 0.65
+      && (session.body.settled || (Math.abs(session.body.vy) < 110 && withinPickupHeight))) {
+      if (session.kind === 'snack') this.completePlay('snack');
+      else {
+        if (sunnyBall) session.direction = facing;
+        this.catchBall(session);
       }
       return;
     }
-    if (Math.abs(session.body.x + 32 - (bounds.x + 30 + size * 0.5)) <= size * 0.65
-      && (session.body.settled || (Math.abs(session.body.vy) < 110 && session.body.y > bounds.y + bounds.height * 0.55))) {
-      if (session.kind === 'snack') this.completePlay('snack');
-      else this.catchBall(session);
+
+    // A bouncing ball can pass directly above the muzzle. Keep tracking it
+    // with a shorter-paced stride until contact, even with no horizontal travel.
+    const chase = this.chaseGaitFor(session);
+    const step = chase?.advance(moving ? dt : dt * 0.5);
+    const direction = moving ? Math.sign(dx) : (session.direction ?? facing);
+    let frame = step?.frame;
+    if (moving && step) {
+      if (session.chaseX === undefined || Math.round(session.chaseX) !== bounds.x) {
+        session.chaseX = bounds.x;
+        frame = chase.currentFrame();
+      }
+      const remaining = targetX - session.chaseX;
+      session.chaseX += Math.sign(remaining) * Math.min(Math.abs(remaining), step.distance);
+      this.host.move(session.chaseX, bounds.y);
+    } else if (moving) {
+      this.host.move(bounds.x + direction * Math.min(Math.abs(dx), 290 * dt), bounds.y);
+    }
+    if (direction !== session.direction || frame) {
+      session.direction = direction;
+      this.host.send('pet:play', { phase: 'chase', kind: session.kind, direction: direction > 0 ? 'right' : 'left', gaitFrame: frame ?? chase?.currentFrame() });
     }
   }
 
   catchBall(session) {
     if (this.play !== session || session.stage !== 'chase') return;
     session.stage = 'waiting';
+    session.catchId = ++this.catchSequence;
+    session.muzzle = null;
     session.body.vx = session.body.vy = 0;
     session.direction ??= 1;
     session.rounds += 1;
@@ -294,7 +392,10 @@ class CompanionController {
     const fullnessChange = { from: before, to: remaining };
     const xp = model.reward(progress, 'ball', now);
     if (remaining <= 0) return this.endHungryPlay(xp, fullnessChange);
-    this.host.send('pet:play', { phase: 'waiting', kind: 'ball', direction: session.direction > 0 ? 'right' : 'left', xp, rounds: session.rounds, fullnessChange });
+    const b = this.host.pet().getContentBounds();
+    const catchPoint = { x: (session.body.x + TOY_SIZE / 2 - b.x) / b.width, y: (session.body.y + TOY_SIZE / 2 - b.y) / b.height };
+    this.host.send('pet:play', { phase: 'waiting', kind: 'ball', catchId: session.catchId, catchPoint,
+      direction: session.direction > 0 ? 'right' : 'left', xp, rounds: session.rounds, fullnessChange });
     this.host.save();
     this.host.broadcast();
   }
