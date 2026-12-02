@@ -1,6 +1,6 @@
 {
   "name": "comtriever",
-  "version": "0.3.0",
+  "version": "0.3.2",
   "description": "A small retriever desktop companion for macOS.",
   "main": "src/main.js",
   "scripts": {
@@ -55,6 +55,16 @@
       {
         "from": "build/native/window-surfaces",
         "to": "native/window-surfaces"
+      },
+      {
+        "from": "local-assets/ribbontriever",
+        "to": "retrievers",
+        "filter": [
+          "sunny.pack",
+          "poses/**/*.pack",
+          "poses/**/*.png",
+          "poses/**/*.png.mask"
+        ]
       }
     ],
     "asar": true,

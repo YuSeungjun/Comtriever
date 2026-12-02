@@ -11,7 +11,7 @@ const { exposedSurfaces, groundInset } = require('./surfaces');
 const { Presence } = require('./pet-behavior');
 const { InteractionMonitor, overlapsTyping, dodgeOptions } = require('./typing-avoidance');
 const { attachPetMouse } = require('./pet-mouse');
-const { loadSunny, importSunny, packedFrame } = require('./sunny-pack');
+const { loadSunny, importSunny, packedFrame, sunnyPoseInfo } = require('./sunny-pack');
 const { packagedFrame } = require('./packaged-frame');
 const { ART_WIDTH, buildGait, createChaseGait, distanceAt, walkingLimits } = require('./sunny-gait');
 const { pixelManifest, sunnyManifest } = require('./retriever-art');
@@ -481,6 +481,7 @@ function normalizeStateForRenderer() {
   return {
     adopted: state.adopted, petName: state.petName, appearance: effectiveAppearance(), sunnyAvailable: Boolean(sunny),
     sunnyPhotoHost: sunny?.photoHost,
+    sunnyAppearanceLabel: sunny?.poseDirectory ? '리본트리버' : '실제 모습',
     sunnyGreetFrames: sunny?.clips.greet.frames.length ?? 0, sunnyRestFrame: sunny?.asleep ?? 0,
     petSizePx, petBottom: groundInset(petSizePx, effectiveAppearance()) - petSizePx * 0.09,
     petVisible: state.petVisible,
@@ -1754,10 +1755,18 @@ const hasInstanceLock = app.requestSingleInstanceLock();
 if (!hasInstanceLock) app.quit();
 app.on('second-instance', openSettingsWindow);
 
-function sunnyFrameForURL(source, walking = false) {
+function sunnyFrameForURL(source, walking = false, metadataOnly = false) {
   const url = new URL(source);
+  if (!sunny || url.protocol !== 'retriever-art:') return null;
+  if (sunny.poseDirectory && url.hostname === sunny.photoHost) {
+    const pose = /^\/assets\/poses\/sunny\/((?:motion\/)?[a-z0-9-]+\.png)$/.exec(url.pathname);
+    if (pose) {
+      if (metadataOnly) return sunnyPoseInfo(sunny, pose[1]);
+      return fs.promises.readFile(path.join(sunny.poseDirectory, pose[1])).then(png => ({ png }));
+    }
+  }
   const match = /^\/([A-Za-z]+)\/(\d+)$/.exec(url.pathname);
-  if (!sunny || url.protocol !== 'retriever-art:' || !match) return null;
+  if (!match) return null;
   const forPet = url.hostname === sunny.photoHost;
   if (!forPet && url.hostname !== 'sunny') return null;
   const body = url.searchParams.get('body');
@@ -1857,7 +1866,7 @@ ipcMain.handle('assets:getRetrieverManifest', (_event, skin) =>
 ipcMain.handle('assets:getFrameInfo', async (event, source, walking) => {
   if (event.sender !== petWindow?.webContents || typeof source !== 'string') return null;
   if (!source.startsWith('retriever-art:')) return packagedFrame(source);
-  const frame = await sunnyFrameForURL(source, walking === true);
+  const frame = await sunnyFrameForURL(source, walking === true, walking !== true);
   if (walking === true) return frame;
   return frame && { geometry: frame.geometry, mask: frame.mask };
 });

@@ -22,9 +22,32 @@ function readGait(photo, clips) {
     if (row.length === 5 && (!indexIn(row[2], walkCount) || !offset(row[3]) ||
         !Number.isFinite(row[4]) || row[4] < 0 || row[4] > 1)) return null;
   }
+  const joins = new Map();
+  const joinClip = clips.walkJoin;
+  if (joinClip) {
+    if (joinClip.slots?.length !== script.length) return null;
+    for (const [slot, row] of script.entries()) {
+      if (row.length !== 5) continue;
+      const index = joinClip.slots[slot];
+      if (!indexIn(index, joinClip.frames.length)) return null;
+      joins.set(row, index);
+    }
+  }
   if (!exits.every(row => Array.isArray(row) && row.length === 2 && indexIn(row[0], walkCount) && offset(row[1]))) return null;
   const exitOffsets = new Map(exits);
   if (exitOffsets.size !== exits.length || !script.some(row => exitOffsets.has(row[0]))) return null;
+  const settleJoins = new Map();
+  if (joinClip?.settle) {
+    if (!Array.isArray(joinClip.settle) || joinClip.settle.length !== exits.length) return null;
+    for (const row of joinClip.settle) {
+      if (!Array.isArray(row) || row.length !== 2) return null;
+      const [exit, start] = row;
+      const count = Math.min(3, walkCount - exit - 1, sitSteps.length);
+      if (!exitOffsets.has(exit) || settleJoins.has(exit) || !Number.isInteger(start) || start < 0 ||
+          start + count > joinClip.frames.length) return null;
+      settleJoins.set(exit, start);
+    }
+  }
   const total = steps => steps.reduce((sum, next) => sum + next, 0);
   const averageStride = total(script.map(row => row[1])) / script.length;
   if (averageStride <= 0) return null;
@@ -35,13 +58,14 @@ function readGait(photo, clips) {
     if (!continuations.has(source)) continuations.set(source, []);
     continuations.get(source).push(slot + 1);
   }
-  return { script, exits: exitOffsets, riseSteps, sitSteps, stopFrom, rest, walkCount, sitCount,
+  return { script, joins, settleJoins, exits: exitOffsets, riseSteps, sitSteps, stopFrom, rest, walkCount, sitCount,
     riseDistance: total(riseSteps), sitDistance: total(sitSteps), averageStride, continuations };
 }
 
-function walkPose(row) {
+function walkPose(row, gait) {
   const frame = { clip: 'walk', index: row[0] };
-  if (row.length === 5) frame.blend = { index: row[2], nudge: row[3], opacity: row[4] };
+  if (gait.joins.has(row)) frame.join = gait.joins.get(row);
+  else if (row.length === 5) frame.blend = { index: row[2], nudge: row[3], opacity: row[4] };
   return frame;
 }
 
@@ -100,13 +124,14 @@ function buildGait(gait, { artWidth, distance, room = Infinity, seat = gait.rest
   for (let i = seat; i !== gait.rest; i += Math.sign(gait.rest - seat)) append({ clip: 'sit', index: i });
   append({ clip: 'sit', index: gait.rest });
   gait.riseSteps.forEach((step, index) => append({ clip: 'rise', index }, step));
-  for (let slot = 0; slot <= exitSlot; slot++) append(walkPose(route[slot]), route[slot][1]);
+  for (let slot = 0; slot <= exitSlot; slot++) append(walkPose(route[slot], gait), route[slot][1]);
 
   const exit = route[exitSlot][0], nudge = gait.exits.get(exit);
   gait.sitSteps.forEach((step, index) => {
     const pose = { clip: 'sitDown', index };
     if (index < 3 && exit + index + 1 < gait.walkCount) {
-      pose.blend = { index: exit + index + 1, nudge: -nudge, opacity: (3 - index) / 4 };
+      if (gait.settleJoins.has(exit)) pose.join = gait.settleJoins.get(exit) + index;
+      else pose.blend = { index: exit + index + 1, nudge: -nudge, opacity: (3 - index) / 4 };
     }
     // The recorded strides shorten as the dog settles. Keep the last walking beat.
     append(pose, step + (index === 0 ? nudge : 0));
@@ -153,11 +178,15 @@ function createChaseGait(gait, artWidth, speed = 290) {
   for (let i = 0; i < 8; i++) appendStep();
   function currentFrame() {
     const upcoming = new Set();
+    const upcomingJoins = new Set();
     for (const row of rows) {
-      upcoming.add(row[0]);
-      if (row.length === 5) upcoming.add(row[2]);
+      if (gait.joins.has(row)) upcomingJoins.add(gait.joins.get(row));
+      else {
+        upcoming.add(row[0]);
+        if (row.length === 5) upcoming.add(row[2]);
+      }
     }
-    return { ...walkPose(rows[0]), upcoming: [...upcoming] };
+    return { ...walkPose(rows[0], gait), upcoming: [...upcoming], upcomingJoins: [...upcomingJoins] };
   }
   return { currentFrame, advance(seconds) {
     fraction += Math.min(Math.max(seconds, 0), 0.1) * fps;

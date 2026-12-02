@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { app, BrowserWindow, nativeImage, protocol } = require('electron');
-const { loadSunny, packedFrame } = require('../src/sunny-pack');
+const { loadSunny, packedFrame, sunnyPoseInfo } = require('../src/sunny-pack');
 const { packagedFrame } = require('../src/packaged-frame');
 const packagedIndex = require('../src/assets/frame-geometry.json');
 const { measureFrame } = require('../src/frame-geometry');
@@ -41,6 +41,12 @@ app.whenReady().then(async () => {
   console.log('PASS exact alpha for', Object.keys(packagedIndex).length, 'packaged click masks');
   const pack = loadSunny(path.join(directory, 'sunny.pack'));
   if (!pack) { console.log('SKIP photographic contours (no local pack)'); return; }
+  for (const name of Object.keys(pack.poseGeometry ?? {})) {
+    const image = nativeImage.createFromPath(path.join(pack.poseDirectory, name));
+    const { mask, geometry } = await sunnyPoseInfo(pack, name);
+    verifyMask(mask, image, name);
+    assert.ok(geometry.left < geometry.right && geometry.top < geometry.bottom);
+  }
   let current;
   protocol.handle('contour-test', request => new URL(request.url).pathname === '/'
     ? new Response('<canvas width="420" height="420"></canvas>', { headers: { 'Content-Type': 'text/html' } })
@@ -119,23 +125,30 @@ app.whenReady().then(async () => {
   assert.deepEqual(await packedFrame(reopened, 'walk', 0, undefined, true), reference, 'rebuild a damaged cache entry');
   const header = JSON.parse(originalBytes.toString('utf8', 4, reopened.base));
   const steps = header.clips.walk.frames;
-  if (steps.length > 1) {
-    [steps[0], steps[1]] = [steps[1], steps[0]];
+  const jpeg = ([at, size]) => originalBytes.subarray(reopened.base + at, reopened.base + at + size);
+  // Adjacent slots can hold the same photograph and share its byte range.
+  const other = steps.findIndex(range => !jpeg(range).equals(jpeg(steps[0])));
+  if (other >= 0) {
+    [steps[0], steps[other]] = [steps[other], steps[0]];
     const updated = Buffer.from(JSON.stringify(header));
     const length = Buffer.alloc(4);
     length.writeUInt32LE(updated.length);
     const localPack = path.join(directory, 'sunny.pack');
     fs.writeFileSync(localPack, Buffer.concat([length, updated, originalBytes.subarray(reopened.base)]));
-    const replacement = loadSunny(localPack, []);
+    if (reopened.poseDirectory) fs.symlinkSync(reopened.poseDirectory, path.join(directory, 'poses'), 'dir');
+    const replacement = loadSunny(localPack, [], null);
     assert.notEqual(replacement.photoHost, reopened.photoHost);
     const first = await packedFrame(replacement, 'walk', 0, undefined, true);
-    assert.deepEqual(first, await packedFrame(pack, 'walk', 1, undefined, true), 'replacement pack supplies the new photo at the same index');
+    assert.deepEqual(first, await packedFrame(pack, 'walk', other, undefined, true), 'replacement pack supplies the new photo at the same index');
   }
   console.log('PASS registered walk pixels, click masks, disk reuse, recovery and source replacement');
   win.destroy();
 }).then(() => finish(0), error => { console.error(error); finish(1); });
 
 function finish(status) {
-  fs.rmSync(directory, { recursive: true, force: true });
-  app.exit(status);
+  try {
+    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 });
+  } finally {
+    app.exit(status);
+  }
 }

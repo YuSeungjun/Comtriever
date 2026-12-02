@@ -13,3 +13,6 @@ build/*
 /img/
 /new_img/
 /docs/analysis/
+/local-assets/*
+!/local-assets/ribbontriever/
+!/local-assets/ribbon-design/

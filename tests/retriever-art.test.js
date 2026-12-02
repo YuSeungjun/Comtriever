@@ -33,9 +33,9 @@ test('a missing or damaged optional Sunny pack leaves the pixel catalog usable',
   const directory = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'retriever-pack-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const cache = path.join(directory, 'sunny.pack');
-  assert.equal(loadSunny(cache, []), null);
+  assert.equal(loadSunny(cache, [], null), null);
   fs.writeFileSync(cache, Buffer.from([0, 0, 0, 1]));
-  assert.equal(loadSunny(cache, []), null);
+  assert.equal(loadSunny(cache, [], null), null);
   assert.equal(pixelManifest().skin, 'pixel');
 });
 
@@ -214,4 +214,51 @@ test('wandering reuses its paint surfaces and releases evicted and interrupted d
   assert.ok(bitmaps.every(b => b.closed));
   assert.ok(frames.every(f => !decoded.has(f)));
   assert.equal(store.layers.length, 0);
+});
+
+test('click and pickup transitions use the sitting join belonging to the last visible stride', () => {
+  const clips = Object.fromEntries(['sit', 'walk', 'greet', 'jump', 'rise', 'sitDown', 'lieDown']
+    .map(name => [name, { frames: Array(73).fill([0, 20]) }]));
+  const gait = { exits: new Map([[3, 0], [71, 0]]), settleJoins: new Map([[3, 8], [71, 11]]) };
+  const manifest = sunnyManifest({ clips, rest: 7, asleep: 67, gait });
+  const Motion = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/sunny-motion.js'), 'utf8') + '\nSunnyMotion');
+  const motion = new Motion(manifest);
+  const walk = manifest.animations.walk.frames, sit = manifest.animations.sitDown.frames;
+  const sources = motion.seatingImages(walk[2], '', [walk[3], sit[0], sit[1]], sit[2]);
+  assert.equal(sources.get(sit[0]), 'retriever-art://sunny/walkJoin/8');
+  assert.equal(sources.get(sit[2]), 'retriever-art://sunny/walkJoin/10');
+  assert.deepEqual([...motion.seatingImages(sit[1], sources.get(sit[1]), [], sit[2])], [...sources]);
+  const end = motion.seatingImages(walk[71], '', [], sit[0]);
+  assert.equal(end.size, 1);
+  assert.equal(motion.seatingImages(sit[0], end.get(sit[0]), [], sit[1]).size, 1);
+  assert.equal(motion.seatingImages(manifest.restSource, '', [], sit[0]), undefined);
+});
+
+test('each planted step leads into the requested photo action and interrupted bridges can recover', () => {
+  const clips = Object.fromEntries(['sit', 'walk', 'rise', 'sitDown', 'greet', 'jump', 'lieDown']
+    .map(name => [name, { frames: Array(name === 'walk' ? 136 : 73).fill([0, 20]) }]));
+  const plants = [5, 20, 35, 48, 61, 80, 95, 110, 128];
+  const poseGeometry = { 'motion/nod-middle-1.png': {} };
+  for (const index of plants) for (const action of ['fetch', 'sniff']) {
+    for (const frame of [1, 2, 3]) poseGeometry['motion/plant-'+index+'-'+action+'-'+frame+'.png'] = {};
+  }
+  const Motion = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/sunny-motion.js'), 'utf8') + '\nSunnyMotion');
+  for (const registered of [false, true]) {
+    const manifest = sunnyManifest({ clips, rest: 7, asleep: 67, poseGeometry: registered ? poseGeometry : null });
+    const motion = new Motion(manifest);
+    for (const [name, action] of [['retrieveCopy', 'fetch'], ['trashPickup', 'fetch'], ['sniffSearch', 'sniff']]) {
+      const target = manifest.animations[name].frames[0];
+      for (const index of plants) {
+        const start = manifest.animations.walk.frames[index];
+        const paths = motion.lead(start, name, target);
+        assert.equal(paths.length, 3);
+        assert.ok(paths[0].endsWith(registered ? '/plant-'+index+'-'+action+'-1.png' : '/'+action+'-entry-1.png'));
+        assert.deepEqual([...motion.lead(manifest.animations.walk.frames[index-1], name, target)], [start, ...paths]);
+        if (registered) assert.deepEqual([...motion.between(paths[0], target)], [...paths.slice(1)]);
+      }
+    }
+    const nod = manifest.animations.nod;
+    assert.equal(nod.frameCount / nod.fps, .5);
+    assert.equal(nod.frames.filter(frame => frame.endsWith('/nod-middle-1.png')).length, registered ? 2 : 0);
+  }
 });
