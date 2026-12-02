@@ -88,14 +88,21 @@ app.whenReady().then(async () => {
       const b = pet.getContentBounds();
       cursor = { x: b.x + point.x, y: b.y + point.y };
     };
+    // This section drives the stationary cursor through the native polling IPC.
+    // macOS can also forward mousemove events from the user's physical pointer.
+    await run('window.blockRealMove = e => e.stopImmediatePropagation(); window.addEventListener("mousemove", blockRealMove, true)');
     move(transparent);
     await until(() => ignored.get(pet.id) === true, 'transparent padding passes through');
     move(solid);
     await until(() => ignored.get(pet.id) === false, 'dog receives mouse');
-    pet.setPosition(pet.getBounds().x + 320, pet.getBounds().y);
+    const b = pet.getBounds();
+    const awayX = cursor.x < area.x + area.width / 2 ? area.x + area.width - b.width : area.x;
+    assert.ok(cursor.x < awayX || cursor.x >= awayX + b.width, 'the stationary cursor will be outside the window');
+    pet.setPosition(awayX, b.y);
     await until(() => ignored.get(pet.id) === true, 'moving away from stationary cursor releases clicks');
     move(solid);
     await until(() => ignored.get(pet.id) === false, 'moved dog remains clickable');
+    await run('window.removeEventListener("mousemove", blockRealMove, true); delete window.blockRealMove');
     const input = (type, point) => {
       const b = pet.getBounds();
       pet.webContents.sendInputEvent({ type, x: point.x, y: point.y, globalX: b.x + point.x, globalY: b.y + point.y, button: 'left', clickCount: 1 });

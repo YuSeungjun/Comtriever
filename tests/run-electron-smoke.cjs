@@ -2,6 +2,7 @@ const { spawnSync, execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { DEVELOPMENT_PACK } = require('../src/sunny-pack');
 const adoptionDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'comtriever-adoption-'));
 for (const scenario of ['empty', 'migration', 'restart']) {
   const empty = scenario === 'empty';
@@ -90,7 +91,7 @@ if (process.platform === 'darwin') {
     console.error('Native window/behavior smoke failed:', result.error?.message ?? result.signal ?? result.status);
     process.exit(1);
   }
-  if (fs.existsSync(path.join(adoptionDirectory, 'retrievers', 'sunny.pack'))) {
+  if (fs.existsSync(DEVELOPMENT_PACK) || fs.existsSync(path.join(adoptionDirectory, 'retrievers', 'sunny.pack'))) {
     for (const file of ['electron-frame-geometry.cjs', 'electron-sunny-rest.cjs', 'electron-sunny-motion.cjs', 'electron-sunny-chase.cjs', 'electron-release.cjs', 'electron-fetch.cjs', 'electron-hit-test.cjs', 'electron-surfaces.cjs']) {
       const sunny = spawnSync(require('electron'), [path.join(__dirname, file)], {
         stdio: 'inherit', timeout: 90000, env: { ...process.env, COMTRIEVER_TEST_SKIN: 'sunny' },

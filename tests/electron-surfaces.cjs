@@ -167,7 +167,8 @@ app.whenReady().then(async () => {
     fs.writeFileSync(path.join(directory, 'perched.png'), (await pet.webContents.capturePage()).toPNG());
     command({ action: 'minimize' });
     await until(() => run('pet.dataset.perched === "false"'), 'minimize removes support');
-    assert.equal(nativeLayer(), -1, 'minimize restores desktop level');
+    // The renderer and the macOS window server acknowledge detachment separately.
+    await until(() => nativeLayer() === -1, 'minimize restores desktop level', 1000);
     await until(() => run('!airborne'), 'land after minimize');
     command({ action: 'show' });
     await place();
@@ -180,7 +181,7 @@ app.whenReady().then(async () => {
     await place();
     command({ action: 'close' });
     await until(() => run('pet.dataset.perched === "false"'), 'close removes support');
-    assert.equal(nativeLayer(), -1, 'closing the window restores desktop level');
+    await until(() => nativeLayer() === -1, 'closing the window restores desktop level', 1000);
     await until(() => run('!airborne && !busy'), 'land after close');
     console.log('PASS temporary elevation, saved-mode preservation, mode changes while perched, taking down, following, walking, minimize, close and feature toggle');
 

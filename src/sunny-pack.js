@@ -13,13 +13,18 @@ const { encodeMask } = require('./frame-mask');
 const { cachedPhoto } = require('./sunny-frame-cache');
 const { packagedFrame } = require('./packaged-frame');
 
-const CLIPS = ['walk', 'trot', 'sit', 'rise', 'sitDown', 'lieDown', 'jump', 'greet'];
+const MOTION_CLIPS = ['walk', 'rise', 'sitDown', 'sit', 'lieDown', 'jump', 'greet'];
+const CLIPS = [...MOTION_CLIPS, 'trot'];
+const DEVELOPMENT_PACK = path.join(__dirname, '../local-assets/sunny-motion.pack');
 const WANDER_CLIPS = new Set(['sit', 'rise', 'walk', 'sitDown']);
 const EDGE = 840;
 const FRAME_CACHE_SIZE = 48;
 const PACK_LIMIT = 64 * 1024 * 1024;
 // These in-betweens are registered to the crop and paws in this particular recording.
-const SETTLE_PACK = '1e38d0cc799ae13e123fe77a564967d072432242f7bdd651e39f4fb614634a80';
+const SETTLE_PACKS = new Set([
+  '1e38d0cc799ae13e123fe77a564967d072432242f7bdd651e39f4fb614634a80', // Original recording.
+  '6d2061cc2fa7c5b84aad875330114fb6eabd788da6aac899d45d4527b36a7715', // Same seven motions, compacted.
+]);
 const SETTLE_FRAMES = new Set([4, 7, 10]);
 
 function readSunny(file, cachePath = file) {
@@ -30,6 +35,8 @@ function readSunny(file, cachePath = file) {
   const base = headerLength + 4;
   const header = JSON.parse(bytes.toString('utf8', 4, base));
   if (header.width !== 840 || header.height !== 780) throw Error('지원하지 않는 써니 프레임 크기');
+  // The compact pack omits the unused trot alias. Keep its URL working.
+  header.clips.trot ??= header.clips.walk;
   for (const name of CLIPS) {
     const { frames, crop, maskAt } = header.clips[name];
     if (!Array.isArray(crop) || crop.length !== 4 || !crop.every(Number.isInteger) ||
@@ -50,7 +57,7 @@ function readSunny(file, cachePath = file) {
       !Number.isInteger(rest) || !header.clips.sit.frames[rest] ||
       !Number.isInteger(asleep) || !header.clips.lieDown.frames[asleep]) throw Error('잘못된 써니 휴식 자세');
   const fingerprint = createHash('sha256').update(bytes).digest();
-  const hasSettleFrames = fingerprint.toString('hex') === SETTLE_PACK;
+  const hasSettleFrames = SETTLE_PACKS.has(fingerprint.toString('hex'));
   return { bytes, base, clips: header.clips, seated, rest, asleep, gait: readGait(header.photo, header.clips), cache: new Map(),
     fingerprint, hasSettleFrames, photoHost: 'photo.' + fingerprint.toString('hex').slice(0, 32) + (hasSettleFrames ? '.settle1' : ''),
     frameDirectory: cachePath + '.frames-v1' };
@@ -71,8 +78,9 @@ function importSunny(bundle, cachePath) {
 }
 
 function loadSunny(cachePath, bundles = ['/Applications/Bisqit.app', path.join(os.homedir(), 'Applications', 'Bisqit.app')],
-  bundledFile = app?.isPackaged ? path.join(process.resourcesPath, 'retrievers', 'sunny.pack') : null) {
-  for (const file of [cachePath, bundledFile]) {
+  bundledFile = app?.isPackaged ? path.join(process.resourcesPath, 'retrievers', 'sunny.pack') : DEVELOPMENT_PACK) {
+  const sources = bundledFile === DEVELOPMENT_PACK ? [bundledFile, cachePath] : [cachePath, bundledFile];
+  for (const file of sources) {
     if (!file) continue;
     try {
       const pack = readSunny(file, cachePath);
@@ -212,4 +220,4 @@ function packedFrame(pack, name, index, bodyIndex, forPet = false) {
   return pack.cache.get(key);
 }
 
-module.exports = { loadSunny, importSunny, packedFrame };
+module.exports = { MOTION_CLIPS, DEVELOPMENT_PACK, loadSunny, importSunny, packedFrame };

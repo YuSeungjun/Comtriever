@@ -119,17 +119,20 @@ app.whenReady().then(async () => {
   assert.deepEqual(await packedFrame(reopened, 'walk', 0, undefined, true), reference, 'rebuild a damaged cache entry');
   const header = JSON.parse(originalBytes.toString('utf8', 4, reopened.base));
   const steps = header.clips.walk.frames;
-  if (steps.length > 1) {
-    [steps[0], steps[1]] = [steps[1], steps[0]];
+  const jpeg = ([at, size]) => originalBytes.subarray(reopened.base + at, reopened.base + at + size);
+  // Adjacent slots can hold the same photograph and share its byte range.
+  const other = steps.findIndex(range => !jpeg(range).equals(jpeg(steps[0])));
+  if (other >= 0) {
+    [steps[0], steps[other]] = [steps[other], steps[0]];
     const updated = Buffer.from(JSON.stringify(header));
     const length = Buffer.alloc(4);
     length.writeUInt32LE(updated.length);
     const localPack = path.join(directory, 'sunny.pack');
     fs.writeFileSync(localPack, Buffer.concat([length, updated, originalBytes.subarray(reopened.base)]));
-    const replacement = loadSunny(localPack, []);
+    const replacement = loadSunny(localPack, [], null);
     assert.notEqual(replacement.photoHost, reopened.photoHost);
     const first = await packedFrame(replacement, 'walk', 0, undefined, true);
-    assert.deepEqual(first, await packedFrame(pack, 'walk', 1, undefined, true), 'replacement pack supplies the new photo at the same index');
+    assert.deepEqual(first, await packedFrame(pack, 'walk', other, undefined, true), 'replacement pack supplies the new photo at the same index');
   }
   console.log('PASS registered walk pixels, click masks, disk reuse, recovery and source replacement');
   win.destroy();

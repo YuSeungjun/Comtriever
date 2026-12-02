@@ -33,9 +33,9 @@ test('a missing or damaged optional Sunny pack leaves the pixel catalog usable',
   const directory = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'retriever-pack-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const cache = path.join(directory, 'sunny.pack');
-  assert.equal(loadSunny(cache, []), null);
+  assert.equal(loadSunny(cache, [], null), null);
   fs.writeFileSync(cache, Buffer.from([0, 0, 0, 1]));
-  assert.equal(loadSunny(cache, []), null);
+  assert.equal(loadSunny(cache, [], null), null);
   assert.equal(pixelManifest().skin, 'pixel');
 });
 
