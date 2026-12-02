@@ -63,7 +63,7 @@ app.whenReady().then(async () => {
       assert.equal(await ui('dogNameInput.value'), '', 'the user names their dog');
       assert.equal(await ui('dogNameInput.placeholder'), '이름을 지어주세요');
       assert.equal(await ui('nameError.textContent'), '');
-      assert.deepEqual(await ui('skinChoices.map(input => input.labels[0].querySelector(".skin-label").firstChild.textContent)'), ['도트 그림', '실제 모습']);
+      assert.deepEqual(await ui('skinChoices.map(input => input.labels[0].querySelector(".skin-label").firstChild.textContent)'), ['도트 그림', state.sunnyAppearanceLabel]);
       const photoAvailable = fs.existsSync(path.join(directory, 'retrievers', 'sunny.pack')) || (!withoutSource && fs.existsSync(DEVELOPMENT_PACK));
       assert.equal(state.sunnyAvailable, photoAvailable);
       await ui('saveProfileButton.click()');
@@ -99,7 +99,7 @@ app.whenReady().then(async () => {
       const pet = source => find('pet').webContents.executeJavaScript(source);
       await waitFor(() => pet('typeof animator !== "undefined" && !!animator?.image?.naturalWidth').catch(() => false), 'pet art decoded');
       const selected = photoAvailable ? 'sunny' : 'pixel';
-      assert.equal(await ui('profileSummary.textContent'), '누리🐶 · ' + (photoAvailable ? '실제 모습' : '도트 그림'));
+      assert.equal(await ui('profileSummary.textContent'), '누리🐶 · ' + (photoAvailable ? state.sunnyAppearanceLabel : '도트 그림'));
       await waitFor(() => ui(`[...modePets].every(img => img.dataset.skin === "${selected}" && img.complete && img.naturalWidth > 0)`), 'both display modes show the selected dog');
       for (const [width, height] of [[360, 580], [480, 820]]) {
         find('settings').setSize(width, height);

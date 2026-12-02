@@ -32,7 +32,10 @@ function pixelManifest() {
 function sunnyManifest(pack) {
   const original = (name) => pack.clips[name].frames.map((_, i) => 'retriever-art://sunny/' + name + '/' + i);
   const sit = original('sit'), walk = original('walk'), lie = original('lieDown'), greet = original('greet');
-  const poses = (action, count = 4) => poseFrames('sunny', action, count);
+  const poses = (action, count = 4) => {
+    const frames = poseFrames('sunny', action, count);
+    return pack.poseDirectory ? frames.map(src => 'retriever-art://' + pack.photoHost + src.slice(1)) : frames;
+  };
   const entry = name => poses(name + '-entry', 3);
   const staged = name => poses(name).flatMap((frame, i) =>
     i === 3 ? [frame] : [frame, ...poses(name + '-between-' + (i + 1), 2)]);
@@ -40,7 +43,21 @@ function sunnyManifest(pack) {
   const fall = poses('motion/descent', 16);
   const sideFall = poses('motion/play-drop', 6);
   const wag = poses('wag'), tilt = poses('tilt'), nod = poses('nod'), yawn = poses('yawn');
+  const middle = poses('motion/nod-middle', 1)[0];
+  const nodReturn = pack.poseGeometry?.['motion/nod-middle-1.png']
+    ? [nod[0], nod[1], middle, nod[2], middle, nod[1], nod[3]]
+    : nod;
   const jaw = poses('fetch');
+  const sidePlants = {};
+  for (const index of [5, 20, 35, 48, 61, 80, 95, 110, 128]) {
+    if (index >= walk.length) continue;
+    const paths = {};
+    for (const [action, target] of [['fetch', jaw[0]], ['sniff', sniff[0]]]) {
+      const prefix = 'motion/plant-' + index + '-' + action;
+      if (pack.poseGeometry?.[prefix + '-1.png']) paths[target] = poses(prefix, 3);
+    }
+    sidePlants[index] = paths;
+  }
   const gripRise = poses('fetch-grip-rise', 3), lifting = poses('fetch-lifting', 3);
   const fetch = [jaw[0], ...poses('fetch-between-1', 2), jaw[1], ...poses('fetch-between-2', 2),
     jaw[2], jaw[2], jaw[2], ...gripRise, ...lifting, jaw[3]];
@@ -97,7 +114,10 @@ function sunnyManifest(pack) {
     { frames: held.slice(-2), forward: true },
     { frames: [held.at(-1), ...fall, seated], forward: true },
     ...[headLeft, headRight, belly].map(action => ({ frames: action.frames, forward: true })),
-    ...['wag', 'tilt', 'nod', 'yawn'].map(name => ({ frames: [seated, ...entry(name), ...poses(name)] })),
+    { frames: [seated, ...entry('nod'), ...nodReturn] },
+    ...['wag', 'tilt', 'yawn'].map(name => ({ frames: [seated, ...entry(name), ...poses(name)] })),
+    ...Object.values(sidePlants).flatMap(paths => Object.entries(paths).map(([target, frames]) =>
+      ({ frames: [...frames, target], forward: true }))),
     { frames: [standing, ...entry('fetch'), ...fetch] }, { frames: [jaw[3], standing], forward: true },
     { frames: [standing, ...entry('sniff'), ...sniff] },
   ];
@@ -106,7 +126,8 @@ function sunnyManifest(pack) {
     if (walk[index]) routes.push({ frames: [walk[index], sitDown[0]], forward: true });
   }
   return { skin: 'sunny', photoHost: pack.photoHost, defaultAnimation: 'idle', routes, liftFrames: held, restSource: seated, standingSource: standing,
-    muzzle, sideEntries: { [jaw[0]]: entry('fetch'), [sniff[0]]: entry('sniff') }, animations: {
+    settleJoins: Object.fromEntries(pack.gait?.settleJoins ?? []),
+    registeredEntries: nodReturn !== nod, muzzle, sidePlants, sideEntries: { [jaw[0]]: entry('fetch'), [sniff[0]]: entry('sniff') }, animations: {
     idle: { ...clip(sit, 1, true), rest: 'seated', entryFrame: rest }, walk: clip(walk, 24, true), goHome: clip(walk, 24, true),
     rise: clip(rise, 24), sitDown: clip(sitDown, 24),
     lieDown: clip(lying, 24), sleep: { ...clip(lie.slice(asleep), 1, true), rest: 'lying' },
@@ -119,7 +140,7 @@ function sunnyManifest(pack) {
     braceToChase: { ...clip(sideFall.slice(2, 3), 24, true), holdLast: true },
     landToChase: clip(sideFall.slice(3), 32),
     popIn: greeting(36, 5), happy: roundTrip(wag, 10), tailWag: roundTrip(wag, 9),
-    yawn: clip(yawn, 6), headTilt: roundTrip(tilt, 8), nod: clip(nod, 8),
+    yawn: clip(yawn, 6), headTilt: roundTrip(tilt, 8), nod: clip(nodReturn, nodReturn.length * 2),
     lookAtVisitor: { ...clip([seated], 24), seatedReaction: 'head' },
     strokeHead: { ...headRight, left: headLeft }, strokeBelly: belly,
     pressedHold: clip([held.at(-1)], 1, true), pressedLeft: clip([held.at(-1)], 1, true), pressedRight: clip([held.at(-1)], 1, true),

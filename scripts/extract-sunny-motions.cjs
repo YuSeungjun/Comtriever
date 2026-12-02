@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomUUID } = require('node:crypto');
-const { MOTION_CLIPS, DEVELOPMENT_PACK } = require('../src/sunny-pack');
+const { MOTION_CLIPS, COMPACT_PACK } = require('../src/sunny-pack');
 
 // Frame indices carry timing, foot placement and sit-down transitions. Share
 // identical JPEG payloads but preserve every index in every motion.
@@ -43,13 +43,13 @@ if (require.main === module) {
   if (!source) throw Error('원본 sunny.pack 경로를 지정해 주세요.');
   if (fs.statSync(source).size > 64 * 1024 * 1024) throw Error('써니 파일이 너무 큽니다.');
   const result = extractMotions(fs.readFileSync(source));
-  fs.mkdirSync(path.dirname(DEVELOPMENT_PACK), { recursive: true });
-  const temporary = DEVELOPMENT_PACK + '.' + randomUUID() + '.tmp';
+  fs.mkdirSync(path.dirname(COMPACT_PACK), { recursive: true });
+  const temporary = COMPACT_PACK + '.' + randomUUID() + '.tmp';
   try {
     fs.writeFileSync(temporary, result);
-    fs.renameSync(temporary, DEVELOPMENT_PACK);
+    fs.renameSync(temporary, COMPACT_PACK);
   } finally {
     fs.rmSync(temporary, { force: true });
   }
-  console.log(DEVELOPMENT_PACK, result.length + ' bytes');
+  console.log(COMPACT_PACK, result.length + ' bytes');
 }

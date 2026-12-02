@@ -50,7 +50,7 @@
 
 1. [최신 `comtrierver.dmg`](https://github.com/YuSeungjun/Comtriever/releases/latest/download/comtrierver.dmg)를 다운로드해요.
 2. DMG를 열고 **Comtriever.app → Applications**로 드래그해요.
-3. 응용 프로그램 폴더에서 **Comtriever**를 실행하면 준비 끝!
+3. **Comtriever**를 실행하고 도트 그림이나 빨간 리본을 단 **리본트리버**를 고른 뒤 이름을 지어주세요. 두 모습 모두 설치 파일에 들어 있어요.
 
 현재는 Apple Developer ID 서명·공증 전의 공개 테스트 버전이에요. 처음 실행할 때 차단된다면 앱을 한 번 실행한 뒤 **시스템 설정 → 개인정보 보호 및 보안 → 그래도 열기**에서 허용할 수 있어요.
 

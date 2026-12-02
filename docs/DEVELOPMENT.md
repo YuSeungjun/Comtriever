@@ -11,7 +11,7 @@ npm ci
 npm start
 ```
 
-`npm start`는 필요할 때 창 감지용 네이티브 프로그램을 빌드합니다. 실행에 필요한 프레임과 애니메이션 정의는 `src/assets/retriever/`에 포함되어 있습니다.
+`npm start`는 필요할 때 창 감지용 네이티브 프로그램을 빌드합니다. 도트 그림은 `src/assets/`, 리본트리버의 완성된 사진과 전환 프레임은 `local-assets/ribbontriever/`에서 읽습니다. 두 외형 모두 저장소에 포함되어 있습니다.
 
 ## 검사
 
@@ -31,7 +31,7 @@ npm run dist
 
 Apple Silicon과 Intel Mac 공용 `dist/comtrierver.dmg`를 생성합니다. 기본 배포 명령은 ad-hoc 서명을 사용하며 Apple Developer ID 서명·공증을 하지 않습니다.
 
-`npm run dist:personal`은 개발 앱에서 테스트한 `local-assets/sunny-motion.pack`을 설치 파일에 담습니다. 이 파일이 없으면 `build/retrievers/sunny.pack`을 사용합니다. 다른 팩을 지정하려면 `COMTRIEVER_SUNNY_PACK=/path/to/sunny.pack npm run dist:personal`을 실행하세요. 결과물은 `dist/personal/`에 생기며, 처음 실행할 때 바로 실제 모습을 선택할 수 있습니다.
+일반 DMG에는 도트 그림과 리본트리버가 함께 들어갑니다. 다른 사진 팩으로 개인용 DMG를 만들려면 `COMTRIEVER_SUNNY_PACK=/path/to/sunny.pack npm run dist:personal`을 실행하세요. 결과물은 `dist/personal/`에 저장됩니다.
 
 정식 서명 배포는 Developer ID Application 인증서와 공증 환경을 준비한 뒤 실행합니다.
 
@@ -49,6 +49,8 @@ Apple ID 방식을 사용하는 경우 `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`
 | 경로 | 역할 | Git 포함 여부 |
 | --- | --- | --- |
 | `src/assets/retriever/` | 앱이 직접 사용하는 프레임과 애니메이션 정의 | 포함 |
+| `local-assets/ribbontriever/` | DMG에 들어가는 사진 팩, 연결 프레임과 클릭 윤곽 | 포함 |
+| `local-assets/ribbon-design/` | 리본 이미지, 프레임별 목 위치와 걸음 전환 제작 자료 | 포함 |
 | `logo/` | 앱 아이콘과 메뉴 막대 아이콘 원본 | 포함 |
 | `docs/images/` | README 소개 이미지와 실제 화면 | 포함 |
 | `new_img/` | 스프라이트 가공용 원본·작업 이미지 | 로컬 전용 |
@@ -78,9 +80,9 @@ npm run icons:prepare
 
 ### 픽셀과 써니의 추가 프레임
 
-기본 픽셀 프레임은 `src/assets/retriever/`, 새로 제작한 투명 PNG는 `src/assets/poses/pixel/`과 `src/assets/poses/sunny/`에 있습니다. `src/retriever-art.js`가 행동별 프레임을 연결합니다. 써니의 Bisqit 원본 팩은 최초 실행 시 사용자 데이터의 `retrievers/sunny.pack`으로 가져옵니다.
+기본 픽셀 프레임은 `src/assets/retriever/`, 새로 제작한 투명 PNG는 `src/assets/poses/pixel/`과 `src/assets/poses/sunny/`에 있습니다. `src/retriever-art.js`가 행동별 프레임을 연결합니다.
 
-로컬에서 촬영 모션을 테스트할 때는 `node scripts/extract-sunny-motions.cjs /path/to/sunny.pack`을 한 번 실행하세요. 개발 앱과 Electron 테스트는 `local-assets/sunny-motion.pack`을 먼저 읽습니다. 이 파일은 일곱 동작의 프레임 순서와 발걸음 데이터를 보존하며, 여러 프레임에서 같은 사진을 쓰면 한 번만 저장합니다.
+리본트리버의 사진 합성을 다시 만들 때는 `node scripts/extract-sunny-motions.cjs /path/to/sunny.pack`으로 편집용 촬영 팩을 준비한 뒤 `npx electron scripts/prepare-ribbon.cjs`를 실행하세요. 합성에는 ImageMagick의 `magick`과 `jpegtran`이 필요합니다.
 
 <details>
 <summary>추가 프레임 제작에 사용한 내장 ImageGen 프롬프트</summary>

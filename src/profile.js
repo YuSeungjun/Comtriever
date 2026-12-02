@@ -47,7 +47,8 @@ function renderProfile(state) {
   const opening = visible && profilePanel.hidden;
   document.querySelector('#dashboard').hidden = visible;
   profilePanel.hidden = !visible;
-  document.querySelector('#profileSummary').textContent = state.petName + ' · ' + (state.appearance === 'sunny' ? '실제 모습' : '도트 그림');
+  skinChoices[1].labels[0].querySelector('.skin-label').firstChild.textContent = state.sunnyAppearanceLabel;
+  document.querySelector('#profileSummary').textContent = state.petName + ' · ' + (state.appearance === 'sunny' ? state.sunnyAppearanceLabel : '도트 그림');
   if (!visible) {
     clearInterval(previewTimer);
     previewTimer = null;

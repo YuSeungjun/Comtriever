@@ -96,10 +96,13 @@ class SunnyMotion {
       const walk = this.manifest.animations.walk.frames;
       const index = walk.indexOf(from);
       // At these source frames the fore and hind paws are close to the planted pickup pose.
-      const planted = [5, 20, 35, 48, 61, 80, 95, 110, 128].filter(i => i < walk.length);
+      if (index === 0) return entry;
+      const planted = Object.keys(this.manifest.sidePlants).map(Number);
       const count = planted.length ? Math.min(...planted.map(i => (i - index + walk.length) % walk.length)) : 0;
       const finishStep = Array.from({ length: count }, (_, i) => walk[(index + i + 1) % walk.length]);
-      return [...finishStep, ...entry];
+      const stop = (index + count) % walk.length;
+      const bridge = this.manifest.sidePlants[stop]?.[target] ?? entry;
+      return [...finishStep, ...bridge];
     }
     if (target?.includes('/walk/') && from && !from.includes('/walk/')) {
       return this.between(from, this.manifest.standingSource);
@@ -119,6 +122,31 @@ class SunnyMotion {
 
   static source(shot) {
     return 'retriever-art://sunny/' + shot.clip + '/' + shot.index;
+  }
+
+  // Clicks and interrupted gestures traverse the pose graph independently of a
+  // scheduled walk. They still need the same first three sitting exposures.
+  seatingImages(from, shown, lead, target) {
+    const { settleJoins, animations } = this.manifest;
+    if (!settleJoins || !from) return;
+    const seats = animations.sitDown.frames;
+    const path = [from, ...lead, target];
+    const cut = path.indexOf(seats[0], 1);
+    let exit = cut > 0 ? animations.walk.frames.indexOf(path[cut - 1]) : -1;
+    const position = seats.indexOf(from);
+    if (settleJoins[exit] === undefined && position >= 0 && position < 3) {
+      const match = /\/walkJoin\/(\d+)$/.exec(shown);
+      if (match) exit = Object.keys(settleJoins).find(key => settleJoins[key] === Number(match[1]) - position);
+    }
+    const start = settleJoins[exit];
+    if (start === undefined) return;
+    const available = animations.walk.frames.length - Number(exit) - 1;
+    return new Map(seats.slice(0, Math.min(3, available)).map((source, i) =>
+      [source, SunnyMotion.imageSource({ join: start + i })]));
+  }
+
+  static imageSource(shot) {
+    return shot.join === undefined ? SunnyMotion.source(shot) : 'retriever-art://sunny/walkJoin/' + shot.join;
   }
 
   static slotAt(frames, elapsed) {

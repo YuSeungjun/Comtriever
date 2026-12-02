@@ -49,6 +49,47 @@ test('exit selection includes remaining steps and avoids crossing the physical s
   assert.equal(faster.durationMs * 2, home.durationMs);
 });
 
+test('precomposed walking joins preserve the recorded timeline, exit and chase stride', () => {
+  const { clips, photo, gait } = fixture();
+  clips.walkJoin = { frames: Array(3), slots: [-1, -1, 0, 1, 2, -1] };
+  const ribbon = readGait(photo, clips);
+  const options = { artWidth: 280, distance: 31, seat: 5, random: () => .99 };
+  const original = buildGait(gait, options);
+  const revised = buildGait(ribbon, options);
+  assert.deepEqual(revised.frames.map(({ clip, index, at, distance }) => [clip, index, at, distance]),
+    original.frames.map(({ clip, index, at, distance }) => [clip, index, at, distance]));
+  const joins = revised.frames.filter(f => f.join !== undefined);
+  assert.deepEqual(joins.map(f => f.join), [0, 1, 2]);
+  assert.ok(joins.every(f => !f.blend));
+  const chase = createChaseGait(ribbon, 280, 24 * ribbon.averageStride * 2);
+  assert.ok(chase.currentFrame().upcomingJoins.includes(0));
+  chase.advance(1 / 24);
+  const next = chase.advance(1 / 24);
+  assert.equal(next.frame.join, 0);
+  assert.equal(next.frame.index, 6);
+  assert.equal(next.distance, 2);
+});
+
+test('each walk exit presents three single-ribbon photos on the original seating timeline', () => {
+  const { photo, clips, gait } = fixture();
+  clips.walkJoin = { frames: Array(12), slots: [-1, -1, 0, 1, 2, -1], settle: [[0, 3], [1, 6], [9, 9]] };
+  const ribbon = readGait(photo, clips);
+  for (const distance of [0, 15, 31]) {
+    const options = { artWidth: 280, distance, random: () => .99 };
+    const reference = buildGait(gait, options);
+    const plan = buildGait(ribbon, options);
+    const exit = plan.frames.findLast(frame => frame.clip === 'walk').index;
+    const start = ribbon.settleJoins.get(exit);
+    const seats = plan.frames.filter(frame => frame.clip === 'sitDown');
+    assert.deepEqual(seats.map(frame => frame.join), [start, start + 1, start + 2, undefined]);
+    assert.ok(seats.every(frame => !frame.blend));
+    assert.deepEqual(plan.frames.map(f => [f.clip, f.index, f.at, f.distance]),
+      reference.frames.map(f => [f.clip, f.index, f.at, f.distance]));
+  }
+  clips.walkJoin.settle[2][1] = 10;
+  assert.equal(readGait(photo, clips), null);
+});
+
 test('incomplete or malformed optional gait metadata leaves the legacy clips usable', () => {
   const { clips, photo } = fixture();
   for (const change of [{ script: [] }, { riseSteps: [] }, { exits: [[1, 0], [1, 2]] },

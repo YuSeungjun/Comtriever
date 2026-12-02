@@ -121,7 +121,7 @@ class PetAnimator {
   get images() { return [...this.imageBySource.values()]; }
 
   loadImage(source) {
-    if (this.gait && this.walkFrames && /^retriever-art:\/\/sunny\/(sit|rise|walk|sitDown)\//.test(source)) {
+    if (this.gait && this.walkFrames && /^retriever-art:\/\/sunny\/(sit|rise|walk|walkJoin|sitDown)\//.test(source)) {
       return this.walkFrames.load(source);
     }
     if (this.firstStride && source === this.manifest.standingSource) return this.firstStride;
@@ -132,7 +132,7 @@ class PetAnimator {
     img.draggable = false;
     img.alt = '';
     let url = source;
-    if (source.startsWith('retriever-art://sunny/')) {
+    if (source.startsWith('retriever-art:')) {
       img.crossOrigin = 'anonymous';
       if (this.manifest.photoHost) url = source.replace('://sunny/', '://' + this.manifest.photoHost + '/');
     }
@@ -152,9 +152,10 @@ class PetAnimator {
   queueChaseFrame(shot) {
     if (!this.sunny || !shot) return;
     const walk = this.manifest.animations.walk.frames;
-    this.pendingSteps.push({ shot, image: this.loadImage(walk[shot.index]) });
+    this.pendingSteps.push({ shot, image: this.loadImage(SunnyMotion.imageSource(shot)) });
     if (this.pendingSteps.length > 8) this.pendingSteps.shift();
     for (const index of shot.upcoming ?? []) this.loadImage(walk[index]);
+    for (const join of shot.upcomingJoins ?? []) this.loadImage(SunnyMotion.imageSource({ join }));
   }
 
   play(name, options = {}) {
@@ -198,10 +199,25 @@ class PetAnimator {
     let lead = this.skipTransition || animation !== clip ? [] : this.sunny?.lead(this.presentedSource, name, target) ?? [];
     if (recovery && action.release && !options.release) lead = recovery;
     if (options.release && recovery) lead = [];
+    const seatImages = this.sunny?.seatingImages(this.presentedSource, this.image?.dataset?.source ?? this.image?.src, lead, target);
+    const artwork = source => seatImages?.get(source) ?? source;
     // Keep physical input prompt. Sample the same path more quickly during a pickup.
     const quickStroke = action.release && this.presentedSource?.includes('/sit/');
     const maxLead = quickStroke ? 110 : name.startsWith('pressed') || name === 'released' ? 620 : name === 'holdBall' ? 700 : 1500;
-    const leadMs = !lead.length ? 0 : gait ? Math.max(0, gait.startedAt - Date.now()) : Math.min(lead.length * 1000 / 36, maxLead);
+    const photoEntry = !gait && this.manifest.registeredEntries
+      ? lead.findIndex(src => /\/(?:plant-\d+-(?:sniff|fetch)|(?:tilt|wag|nod|sniff|fetch)-entry)-1\.png$/.test(src)) : -1;
+    const leadFps = photoEntry >= 0 ? 24 : 36;
+    const leadMs = !lead.length ? 0 : gait ? Math.max(0, gait.startedAt - Date.now()) : Math.min(lead.length * 1000 / leadFps, maxLead);
+    const entryAt = photoEntry < 0 ? 0 : photoEntry * leadMs / lead.length;
+    const decodeBudget = photoEntry < 0 ? 0 : 140;
+    let entryReadyAt = 0;
+    if (photoEntry >= 0) {
+      // Keep the planted photograph visible on a cold decode. Only the selected
+      // three exposures are requested; other stride exits stay on disk.
+      entryReadyAt = Infinity;
+      const ready = lead.slice(photoEntry, photoEntry+3).map(src => this.decoding.get(this.loadImage(src)));
+      Promise.allSettled(ready).then(() => { entryReadyAt = performance.now(); });
+    }
     // The small authored lift frames can decode while the preceding photographic pose settles.
     if (name.startsWith('pressed') || name === 'released') {
       for (const source of lead) if (source.includes('/held-')) this.loadImage(source);
@@ -216,7 +232,7 @@ class PetAnimator {
     if (name === 'fallToChase') {
       for (const source of this.manifest.animations.landToChase.frames) this.loadImage(source);
     }
-    const gaitSources = gait ? gait.frames.map(SunnyMotion.source) : null;
+    const gaitSources = gait ? gait.frames.map(SunnyMotion.imageSource) : null;
     this.rate = rate;
     this.frame = -1;
     this.onComplete = options.onComplete;
@@ -241,13 +257,15 @@ class PetAnimator {
     // Logical completion must still release busy/landing state in that case.
     if (!animation.loop) {
       const count = animation.frames?.length ?? animation.frameCount;
-      this.completionTimer = setTimeout(complete, Math.ceil(leadMs + count * 1000 / (animation.fps * rate)) + 50);
+      this.completionTimer = setTimeout(complete, Math.ceil(leadMs + decodeBudget + count * 1000 / (animation.fps * rate)) + 50);
     }
     let lastShownSlot = -1, lastSection;
     const draw = (now) => {
-      const elapsed = Math.max(0, now - this.startedAt);
+      const wallElapsed = Math.max(0, now - this.startedAt);
+      const decodeWait = Math.max(0, Math.min(decodeBudget, wallElapsed-entryAt, entryReadyAt-this.startedAt-entryAt));
+      const elapsed = wallElapsed - decodeWait;
       // An animation frame timestamp can precede a play/rate change in the same refresh.
-      const phase = this.phase + Math.max(0, now - this.lastRateChange) * this.rate;
+      const phase = this.phase + (Math.max(0, now - this.lastRateChange) - decodeWait) * this.rate;
       const inLead = leadMs > 0 && elapsed < leadMs;
       const dt = Math.max(0, (now - this.lastAt) / 1000);
       const streaming = !inLead && this.pendingSteps.length > 0;
@@ -276,15 +294,15 @@ class PetAnimator {
       const finished = !inLead && !gait && !animation.loop && slot >= count;
       const wanted = looping ? slot % count : Math.min(count - 1, slot);
       let nextFrame = wanted;
-      let image = streamedImage ?? this.loadImage(sources[nextFrame]);
+      let image = streamedImage ?? this.loadImage(artwork(sources[nextFrame]));
       for (let ahead = 1; !streaming && ahead <= 4; ahead++) {
         const index = looping ? (wanted + ahead) % count : Math.min(count - 1, wanted + ahead);
-        this.loadImage(sources[index]);
+        this.loadImage(artwork(sources[index]));
         const blend = !inLead && gait?.frames[index]?.blend;
         if (blend) this.loadImage(this.manifest.animations.walk.frames[blend.index]);
         if (this.rest && !inLead) this.loadImage(sources[Math.max(0, wanted - ahead)]);
       }
-      if (inLead && wanted + 4 >= count) this.loadImage(target);
+      if (inLead && wanted + 4 >= count) this.loadImage(artwork(target));
       let shownSlot = looping ? slot : Math.min(slot, count - 1);
       if (lastSection !== sources) lastShownSlot = -1;
       lastSection = sources;
@@ -292,13 +310,15 @@ class PetAnimator {
         const oldest = Math.max(0, lastShownSlot + 1, shownSlot - 8);
         while (--shownSlot >= oldest) {
           nextFrame = shownSlot % count;
-          image = this.walkFrames?.frames.get(sources[nextFrame]) ?? this.imageBySource.get(sources[nextFrame]);
+          const source = artwork(sources[nextFrame]);
+          image = this.walkFrames?.frames.get(source) ?? this.imageBySource.get(source);
           if (this.decoded.has(image)) break;
         }
       }
       if (this.decoded.has(image)) {
         this.frame = nextFrame;
-        this.presentedSource = sources[nextFrame];
+        // Gesture routes refer to the recorded stride even when its join is precomposed.
+        this.presentedSource = !inLead && gait ? SunnyMotion.source(gait.frames[nextFrame]) : sources[nextFrame];
         lastShownSlot = shownSlot;
         this.element.dataset.skin = this.manifest.skin;
         this.element.style.transform = `translateY(${(0.91 - (animation.groundY ?? 0.91)) * 100}%)`;
