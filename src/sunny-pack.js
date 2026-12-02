@@ -6,7 +6,7 @@ const { crc32, deflate } = require('node:zlib');
 const { promisify } = require('node:util');
 const { createHash } = require('node:crypto');
 const compress = promisify(deflate);
-const { nativeImage } = require('electron');
+const { app, nativeImage } = require('electron');
 const { readGait } = require('./sunny-gait');
 const { measureFrame } = require('./frame-geometry');
 const { encodeMask } = require('./frame-mask');
@@ -70,12 +70,16 @@ function importSunny(bundle, cachePath) {
   return pack;
 }
 
-function loadSunny(cachePath, bundles = ['/Applications/Bisqit.app', path.join(os.homedir(), 'Applications', 'Bisqit.app')]) {
-  try {
-    const pack = readSunny(cachePath);
-    decodeJPEG(pack, pack.clips.sit, pack.clips.sit.frames[0]);
-    return pack;
-  } catch { /* Try the installed application. */ }
+function loadSunny(cachePath, bundles = ['/Applications/Bisqit.app', path.join(os.homedir(), 'Applications', 'Bisqit.app')],
+  bundledFile = app?.isPackaged ? path.join(process.resourcesPath, 'retrievers', 'sunny.pack') : null) {
+  for (const file of [cachePath, bundledFile]) {
+    if (!file) continue;
+    try {
+      const pack = readSunny(file, cachePath);
+      decodeJPEG(pack, pack.clips.sit, pack.clips.sit.frames[0]);
+      return pack;
+    } catch { /* Try the next source if this copy is missing or damaged. */ }
+  }
   for (const bundle of bundles) {
     try { return importSunny(bundle, cachePath); } catch { /* Optional skin. */ }
   }

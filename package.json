@@ -10,6 +10,8 @@
     "start": "electron .",
     "check": "node --check src/main.js && node --check src/preload.js && node --check src/settings.js && node --check src/pet.js && node --check scripts/prepare-retriever-assets.js && node --check scripts/prepare-mac-assets.js && node --check scripts/check-mac-signing-env.js && node --check src/physics.js && node --check src/companion-model.js && node --check src/companion-controller.js && node --check src/sunny-pack.js && node --check src/sunny-frame-cache.js && node --check src/sunny-motion.js && node --check src/sunny-gait.js && node --check src/retriever-art.js && node --check src/pet-animation.js && node --check src/toy.js && node --check src/surfaces.js && node --check src/window-surfaces.js && node --check src/window-perch.js && node --check src/pet-behavior.js && node --check scripts/build-native.js && node --check src/pet-mouse.js && node --check src/pet-hit-test.js && node --check src/pet-layout.js && node --check src/frame-geometry.js && node --check src/frame-mask.js && node --check src/packaged-frame.js && node --check scripts/prepare-frame-geometry.cjs && node --check src/typing-avoidance.js",
     "dist": "npm run dist:mac:unsigned",
+    "predist:personal": "npm run assets:geometry",
+    "dist:personal": "npm run native:build && npm run icons:prepare && electron-builder --config scripts/personal-mac-build.cjs --mac dmg --universal --publish never",
     "predist:mac": "npm run assets:geometry",
     "predist:mac:unsigned": "npm run assets:geometry",
     "dist:mac": "node scripts/check-mac-signing-env.js && npm run native:build && npm run icons:prepare && electron-builder --mac dmg --universal",
